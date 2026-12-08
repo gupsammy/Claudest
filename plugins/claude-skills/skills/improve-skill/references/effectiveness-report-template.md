@@ -40,7 +40,7 @@ EFFICIENCY GAINS (same outcome with less token cost)
 
 - Within each section: HIGH → MEDIUM → LOW value
 - Across sections: no required order — lead with the most important findings
-- Each entry: sub-analysis code [2a/2b/2c/2d], the gap, why it matters, the fix
+- Each entry: sub-analysis code [2a–2e], the gap, why it matters, the fix
 - Calibrate HIGH/MEDIUM/LOW using `references/effectiveness-rubric.md`
 
 ## Closing

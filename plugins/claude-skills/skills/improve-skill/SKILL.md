@@ -14,7 +14,7 @@ allowed-tools:
   - Write
   - WebSearch
   - WebFetch
-  - Task
+  - Agent
   - AskUserQuestion
 ---
 
@@ -102,7 +102,7 @@ For each claim, verify against current documentation:
 
 ```
 For Claude-specific claims (frontmatter options, tool names, model IDs):
-  Use Task tool with subagent_type=claude-code-guide — faster and more accurate than WebSearch.
+  Use Agent tool with subagent_type=claude-code-guide — faster and more accurate than WebSearch.
 
 For third-party claims (npm packages, APIs, external CLIs):
   Use WebSearch or WebFetch against official documentation.
@@ -212,7 +212,7 @@ After applying effectiveness improvements, invoke the skill-lint agent for a str
 quality pass:
 
 ```
-Use Task tool with subagent_type=claude-skills:skill-lint:
+Use Agent tool with subagent_type=claude-skills:skill-lint:
 "Lint the skill at <path-to-skill-directory>. Auto-apply critical and major fixes, report
 minor findings for user decision."
 ```

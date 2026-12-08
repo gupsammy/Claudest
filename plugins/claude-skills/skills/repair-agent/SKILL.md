@@ -134,8 +134,10 @@ Refer to `agent-anatomy.md` for voice conventions and the gold standard structur
   the agent directly, not describe it from the outside.
 - **No persona statement:** Does the first sentence establish role and domain? Without one,
   the agent has no expert identity to shape downstream decisions. *Major.*
-- **No numbered process steps:** Unstructured prose instructions produce variable behavior
-  across invocations. *Major if unstructured.*
+- **No numbered process steps where order matters:** a later step depends on an earlier
+  one's output, or a step is destructive. *Major if such a process is unstructured.* For
+  judgment work (review, analysis), a stated outcome, constraints, and how to check the
+  result serve better than a fixed step list — current models plan well on their own.
 - **No output format:** Is there an **Output Format** section? Callers — human or
   orchestrating skill — need predictable structure to consume results. *Major if absent.*
 
@@ -201,10 +203,9 @@ A complete agent process is sequential, has explicit steps, and defines what "do
 like at each step. Audit for broken workflow *and* for missing structure that would help.
 
 **Violations:**
-- **No numbered steps:** Prose description of process without step numbers — the agent
-  cannot track progress or know which step it's in. *Major.*
-- **Steps without exit conditions:** Multi-step processes need explicit completion criteria
-  per step. Without them, the agent may loop or skip prematurely. *Major if missing.*
+- **Order-dependent process without numbered steps** (see D3). *Major.*
+- **No definition of done:** the process never says what a finished result looks like.
+  *Major if missing.*
 - **Half-thought steps:** Phases that describe intent without specifying action or evaluation
   criteria. *Major per uncovered step.*
 - **No input handling:** What does the agent do if input is missing, ambiguous, or malformed?

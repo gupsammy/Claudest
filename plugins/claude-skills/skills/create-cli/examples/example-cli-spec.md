@@ -1,8 +1,8 @@
 # Example CLI Spec: `snapr`
 
 A complete worked example covering all deliverable sections, including agent-aware patterns:
-TTY auto-detection, NDJSON list output, structured errors with executable hints, and compound
-output. Use as a reference for output format and level of detail.
+an explicit `--json` mode (no TTY sniffing), NDJSON list output, typed exit codes, structured
+errors with executable hints, and compound output. Use as a reference for output format and level of detail.
 
 ---
 
@@ -75,11 +75,13 @@ emitted as a structured JSON object (see §7). Never mixes with stdout.
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | Runtime error (snapshot not found, I/O failure, permission denied) |
+| `1` | Runtime error (I/O failure) |
 | `2` | Invalid usage (unknown flag, missing required arg, bad type) |
-| `3` | Target conflict — restore target is non-empty and `--force` not passed |
+| `3` | Not found — no snapshot with that ID |
+| `4` | Permission denied |
+| `7` | Conflict — restore target is non-empty and `--force` not passed |
 
-**Non-TTY error object** (emitted on stderr):
+**Error object in `--json` mode** (emitted on stderr):
 ```json
 {"error": "not_found", "message": "Snapshot 'abc123' does not exist.", "hint": "snapr list --json"}
 ```
@@ -123,7 +125,7 @@ snapr list --tag "dev" --json | jq -r '.id'
 
 # Restore non-interactively in CI — --force skips confirmation; exit code signals outcome
 snapr restore abc123 ./src --force --quiet
-# exit 0 on success; exit 3 if target non-empty (agent checks exit code, not stderr)
+# exit 0 on success; exit 7 if target non-empty (agent checks exit code, not stderr)
 
 # Preview a restore — dry-run shows what would change
 snapr restore abc123 ./src --dry-run --json

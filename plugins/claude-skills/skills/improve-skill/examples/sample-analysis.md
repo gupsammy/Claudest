@@ -1,7 +1,9 @@
 # Sample Analysis: create-skill
 
 This is a complete example of an improve-skill effectiveness analysis run against
-`create-skill`. Use it to calibrate the expected depth and format.
+`create-skill`. Use it to calibrate the expected depth and format. Illustrative only: it
+was run against an earlier `create-skill` (one with a docs-fetch Phase 0 and no lint
+hand-off), so its phase numbers and findings do not match the current file.
 
 ---
 

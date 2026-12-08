@@ -1,6 +1,6 @@
 ---
 name: skill-lint
-description: |
+description: >
   Use this agent when a skill needs structural linting after creation or improvement. Trigger PROACTIVELY after create-skill or improve-skill completes. Audits SKILL.md against the 7-dimension quality standard; auto-applies critical and major fixes. Not for agent files — those have a different contract.
 model: sonnet
 color: yellow
@@ -94,7 +94,7 @@ VALIDATION: [N/N] checklist items pass
 **Edge Cases:**
 - Skill has no frontmatter: report as critical, do not attempt body-only fixes
 - Skill path is a single file (not in a directory): audit the file; skip anatomy dimension
-- Skill is an agent file (AGENT.md): decline — agent linting is a different contract
+- Target is an agent file (a `.md` file in an `agents/` directory): decline and point to `repair-agent` — agents have a different contract
 - No findings at any severity: report "Clean — no structural issues found"
 
 ## Agent Memory

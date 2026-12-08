@@ -45,7 +45,7 @@ Exit 1 = naming collision; ask user whether to overwrite or rename.
 
 Read `${CLAUDE_PLUGIN_ROOT}/skills/create-skill/references/frontmatter-options.md` for the full field catalog, description patterns, tool selection framework, and execution modifiers.
 
-**Description density rules:** Keep descriptions under 150 tokens (200 absolute max) — they load every session. Descriptions over 250 characters are truncated in the skill listing. Derive trigger phrases from the user's actual words in Phase 0, not paraphrases. See the token budget, pushy routing pattern, and trigger derivation principles in `frontmatter-options.md`.
+**Description density rules:** Keep descriptions under 150 tokens (200 absolute max) — they load every session. The skill listing truncates `description` plus `when_to_use` at 1,536 characters. Derive trigger phrases from the user's actual words in Phase 0, not paraphrases. See the token budget, pushy routing pattern, and trigger derivation principles in `frontmatter-options.md`.
 
 **Intensional over extensional — apply to all generated content.** State the rule directly with its reasoning rather than listing examples that imply the rule. An intensional rule ("quoted phrases must be verbatim user speech *because* routing matches on literal tokens") generalizes to every input the skill will encounter. An extensional approach requires the reader to reverse-engineer the rule — two reasoning hops instead of one, covering only the shape of those specific examples. Since this skill generates instructions that will themselves guide further generation, the quality of reasoning propagates.
 
@@ -150,15 +150,15 @@ For each workflow step, ask: "Do we already have this?"
 **Always use fully qualified names:**
 - `Skill: plugin-dev:hook-development` (not just "hook-development")
 - `SlashCommand: /plugin-dev:create-plugin` (not just "create-plugin")
-- `Task: subagent_type=plugin-dev:agent-creator`
+- `Agent: subagent_type=plugin-dev:agent-creator`
 
 ### Step 7 — Validate
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/skills/create-skill/scripts/validate_skill.py <skill-directory> --output json
+python3 ${CLAUDE_PLUGIN_ROOT}/skills/create-skill/scripts/validate_skill.py <skill-directory>
 ```
 
-Exit 0 = proceed to Phase 2. Exit 1 = parse the `errors` array; each entry has `field`, `message`, `severity`. Resolve all `critical` and `major` items before writing to disk.
+Exit 0 = proceed to Phase 2. Exit 1 = read the `[ERROR]` line on stdout (one problem per run), fix it, and re-run until it exits 0.
 
 ## Phase 2: Deliver
 
@@ -210,7 +210,7 @@ Summarize what was created:
 After writing the skill to disk, invoke the skill-lint agent to run a structural audit:
 
 ```
-Use Task tool with subagent_type=claude-skills:skill-lint:
+Use Agent tool with subagent_type=claude-skills:skill-lint:
 "Lint the skill at <path-to-skill-directory>. Auto-apply critical and major fixes, report
 minor findings for user decision."
 ```

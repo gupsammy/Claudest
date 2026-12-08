@@ -91,9 +91,9 @@ costs budget across every session. Audit for violations *and* gaps:
   that should NOT (from adjacent domains). Does the description cover the should-triggers
   and exclude the shouldn't-triggers? Sparse coverage or broad false-trigger surface is a
   routing quality gap. *Major if coverage is sparse.*
-- **Token budget:** Is the description over 100 tokens? Per-session cost scales with
-  description length across all installed skills. Over 150 tokens is a violation (major);
-  100–150 is a gap (minor) — tighten by prioritizing trigger phrases over prose.
+- **Token budget:** Is the description over 150 tokens? Per-session cost scales with
+  description length across all installed skills. Over 200 tokens is a violation (major);
+  150–200 is a gap (minor) — tighten by prioritizing trigger phrases over prose.
 - **Negative triggers absent:** For skills in crowded domains (multiple skills with
   overlapping concerns), does the description include explicit "Not for X" exclusions?
   Negative triggers sharpen the routing decision boundary. *Minor.*
@@ -105,8 +105,7 @@ costs budget across every session. Audit for violations *and* gaps:
 Modifiers left at their defaults are not errors — omitting them is correct when defaults
 apply. Audit for *mismatches* (violations) and *missing configuration* (gaps).
 
-Refer to `frontmatter-options.md` for the complete field catalog, model selection table,
-and tool selection framework.
+Refer to `frontmatter-options.md` for the field catalog and tool selection framework.
 
 **Violations:**
 - Does the skill have unrestricted `Bash` when a scoped pattern (`Bash(git:*)`) would work?
@@ -247,10 +246,13 @@ A skill's process should be sequential, complete, and have explicit exit conditi
 each phase. Audit for broken workflow *and* for missing structure that would help.
 
 **Violations:**
-- Is the process structured as numbered phases with clear names? Without explicit phases
-  the model can't track progress or know which step it's in. *Major if unstructured.*
-- Does each phase have an explicit exit condition? Without one, the model doesn't know
-  when to stop iterating on a phase and may loop or skip prematurely. *Major if missing.*
+- Where order matters (a later step uses an earlier step's output, or a step is
+  destructive), is the process in numbered phases? *Major if an order-dependent workflow is
+  unstructured.* For judgment work (review, analysis, writing), a stated outcome, its
+  constraints, and how to check the result serve better than a fixed step list — current
+  models plan well on their own, and a hand-written script over-constrains them.
+- Does each phase say what "done" looks like, so the next phase starts from a known state?
+  *Major if missing in an order-dependent workflow.*
 - Are there half-thought steps — phases that describe intent without specifying what to
   do or how to evaluate the result? *Major per uncovered phase.*
 - Does the skill handle missing, ambiguous, or malformed input?

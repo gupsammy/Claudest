@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pytest
+import validate_skill as validator_module
 from validate_skill import validate_skill
 
 
@@ -42,3 +46,14 @@ def test_unknown_key_still_rejected(tmp_path):
     ok, message = validate_skill(_write_skill(tmp_path, "colour: blue\n"))
     assert not ok
     assert "colour" in message
+
+
+def test_usage_error_exits_2():
+    result = subprocess.run(
+        [sys.executable, validator_module.__file__],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "Usage" in result.stdout

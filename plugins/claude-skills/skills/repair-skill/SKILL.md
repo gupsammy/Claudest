@@ -36,7 +36,7 @@ If the path is missing or ambiguous, use AskUserQuestion to resolve before proce
    Required for Dimensions 1 and 2.
 3. `${CLAUDE_PLUGIN_ROOT}/skills/repair-skill/references/audit-calibration.md` — known
    false-positive patterns that look like violations but are not. Prevents over-flagging
-   on D2 (allowed-tools absent), D4 (Task/Skill prose), and D5 (orientation vs routing).
+   on D2 (allowed-tools absent), D4 (Agent/Skill prose), and D5 (orientation vs routing).
 
 Proceed to Phase 2 when: SKILL.md is read, sibling directories are cataloged, and all
 three reference files are loaded.
@@ -112,7 +112,7 @@ Refer to `frontmatter-options.md` for the field catalog and tool selection frame
 - Does the skill have tools in `allowed-tools` it never uses? Dead entries add noise.
 
 **Gaps:**
-- Does the skill invoke other skills or spawn agents without `Skill` or `Task` in `allowed-tools`?
+- Does the skill invoke other skills or spawn agents without `Skill` or `Agent` (formerly `Task`) in `allowed-tools`?
 - Does the skill require user decisions mid-workflow but lacks `AskUserQuestion` in `allowed-tools`?
 - Does the skill read a file path from `$1` but uses a `Read` tool call instead of `@$1`
   inline injection? A tool round-trip is being wasted. *Minor.*

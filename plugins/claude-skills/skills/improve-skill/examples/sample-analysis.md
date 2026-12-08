@@ -20,7 +20,7 @@ requirements and receives a complete SKILL.md, ready to deliver.
 
 Representative request: "Create a skill that reviews pull requests for security issues."
 
-**Stuck point — Phase 0 (fetch docs):** The phase launches a Task with
+**Stuck point — Phase 0 (fetch docs):** The phase launches an Agent with
 `subagent_type=claude-code-guide` to check for new frontmatter options. If the subagent
 fails or returns nothing new, the phase continues. But there is no instruction for what to
 do if the subagent returns conflicting information (e.g., a field has changed its valid

@@ -160,7 +160,7 @@ def main():
     if len(sys.argv) != 2:
         print("Usage: validate_skill.py <skill_directory>")
         print("Example: validate_skill.py ~/.claude/skills/my-skill")
-        sys.exit(1)
+        sys.exit(2)
 
     skill_path = sys.argv[1]
     print(f"Validating: {skill_path}")

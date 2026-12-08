@@ -91,7 +91,7 @@ effort: high                        # Override session effort: low | medium | hi
 paths: "*.py,src/**/*.ts"           # Glob patterns limiting auto-activation to matching files
 shell: bash                         # Shell for bang+backtick inline-command blocks: bash (default) or powershell
 
-# Behavior modifiers (commands)
+# Behavior modifiers
 disable-model-invocation: true      # Only the user can invoke it (via /name); Claude won't auto-load it
 ```
 
@@ -202,7 +202,7 @@ Default generous, restrict only when needed. The principle: restrict tools that 
 | Tier | Tools | Why |
 |------|-------|-----|
 | **Always allow** | Read, Grep, Glob | Read-only, no side effects |
-| **Usually allow** | Edit, Write, WebSearch, WebFetch, Task | Core work tools; restrict if skill is deliberately read-only |
+| **Usually allow** | Edit, Write, WebSearch, WebFetch, Agent | Core work tools; restrict if skill is deliberately read-only |
 | **Scope Bash** | `Bash(git:*)`, `Bash(npm:*)`, `Bash(pytest:*)` | Bash is the highest blast-radius tool — scope to known commands |
 | **If interactive** | AskUserQuestion | Required any time the skill needs user decisions mid-workflow |
 | **If delegating** | Skill | Required to invoke other skills programmatically |

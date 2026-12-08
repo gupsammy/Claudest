@@ -41,7 +41,7 @@ the skill produce accurate output; not routing guidance.
 
 ---
 
-## D4 / Task/Skill invocation prose
+## D4 / Agent/Skill invocation prose
 
 Natural language inside a fenced block describing how to call Claude's own tools is the
 idiomatic skill instruction format — `Use Agent tool with subagent_type=X: "..."` is how

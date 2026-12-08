@@ -261,7 +261,7 @@ Phase 3 is complete when score ≥ 9.0 or one refinement pass has run. Deliver: 
 **System Prompt Quality:**
 - [ ] Addresses the agent directly ("You are...", "Read the file..."); no first person
 - [ ] Has clear persona/role statement as first sentence
-- [ ] Process steps are numbered and imperative
+- [ ] Order-dependent processes use numbered steps; judgment work states outcome, constraints, and how to check the result
 - [ ] Output format is defined
 - [ ] Edge cases addressed
 - [ ] Under 3,000 words; domain detail offloaded to references/

@@ -54,11 +54,10 @@ Avoid: "You are an AI that...", "You are a helpful agent...", "You will help the
 
 ### Process steps
 
-Numbered, sequential, and imperative. Each step specifies what action to take, what
-signals completion, and what to do with the result.
-
-An agent without explicit process steps must invent its own procedure on each invocation,
-producing variable behavior. Numbered steps are the agent equivalent of a skill's phases.
+Number the steps where order matters: a later step uses an earlier step's output, or a
+step is destructive. For judgment work (review, analysis), state the outcome, the
+constraints, and how to check the result instead of scripting each move — current models
+plan well on their own, and a fixed script over-constrains them.
 
 ### Output format
 
@@ -76,9 +75,11 @@ states the situation and the handling action.
 
 ## Voice Conventions
 
-The system prompt is an address to the agent. Every sentence must use second-person.
+The system prompt is an address to the agent: second person ("You are...") or bare
+imperatives ("Read the file...") both work. Only first person and third-person
+self-description break it.
 
-| Correct (second-person) | Wrong |
+| Correct | Wrong |
 |-------------------------|-------|
 | "You are a security analyst..." | "I will analyze security..." |
 | "Read the file the user provides." | "This agent reads the file." |
@@ -89,9 +90,8 @@ The system prompt is an address to the agent. Every sentence must use second-per
 agent narrating its own plan rather than following an instruction. The instruction-following
 contract breaks.
 
-**Major — bare imperative without "you":** "Analyze the code" reads as a skill instruction
-addressed to Claude following a skill body. In an agent system prompt, use "You will
-analyze the code and report findings to the caller."
+**Major — third-person self-description:** "This agent reads the file" describes the agent
+from outside instead of addressing it.
 
 ---
 

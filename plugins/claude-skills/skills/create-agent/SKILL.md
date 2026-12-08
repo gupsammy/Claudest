@@ -92,8 +92,8 @@ Use a `>` folded scalar with:
 
 ### Step 4 — Write system prompt
 
-The markdown body (after `---`) becomes the agent's system prompt. Write entirely in second person,
-addressing the agent directly. This is the critical authoring difference from skills: agents need
+The markdown body (after `---`) becomes the agent's system prompt. Address the agent directly,
+in second person or bare imperatives. This is the critical authoring difference from skills: agents need
 a persona and process, not instructions for Claude to follow.
 
 **Standard structure:**
@@ -122,7 +122,7 @@ You are [role] specializing in [domain].
 **Intensional rules for the system prompt:**
 
 - Persona first — the expert identity shapes all downstream decisions; establish it in the first sentence
-- Process steps prevent "winging it" on complex tasks; each step is an explicit decision boundary
+- Number process steps where order matters (later steps use earlier output, or a step is destructive); for judgment work, state the outcome, constraints, and how to check the result instead of scripting each move
 - Output format is non-negotiable — callers need predictable structure to consume results
 - Define edge cases in the system prompt; discovered-at-runtime errors cost retries
 
@@ -236,7 +236,7 @@ Proceed to Phase 3.
 | Dimension | Criteria |
 |-----------|----------|
 | **Clarity (0-10)** | System prompt unambiguous, objective and persona clear |
-| **Trigger Precision (0-10)** | Description + examples cover intended trigger space, not broader |
+| **Trigger Precision (0-10)** | Description covers intended trigger space, not broader |
 | **Efficiency (0-10)** | System prompt token economy — maximum guidance per token |
 | **Completeness (0-10)** | Covers domain requirements; output format defined; edge cases addressed |
 | **Safety (0-10)** | Tools restricted to minimum needed; no runaway permission grants |
@@ -259,9 +259,9 @@ Phase 3 is complete when score ≥ 9.0 or one refinement pass has run. Deliver: 
 - [ ] Proactive hint included if agent should fire after events
 
 **System Prompt Quality:**
-- [ ] Written in second person ("You are...", "You will...")
+- [ ] Addresses the agent directly ("You are...", "Read the file..."); no first person
 - [ ] Has clear persona/role statement as first sentence
-- [ ] Process steps are numbered and imperative
+- [ ] Order-dependent processes use numbered steps; judgment work states outcome, constraints, and how to check the result
 - [ ] Output format is defined
 - [ ] Edge cases addressed
 - [ ] Under 3,000 words; domain detail offloaded to references/

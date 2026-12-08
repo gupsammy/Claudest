@@ -30,7 +30,7 @@ Output: A summary of the log file.
 
 ```
 AGENT IMPROVEMENT REPORT: log-summarizer
-System prompt: 8 lines | Description: 0 examples | Tools: unrestricted
+System prompt: 8 lines | Description: 11 tokens | Tools: unrestricted
 
 VIOLATIONS
 ──────────
@@ -45,8 +45,6 @@ CRITICAL
        Fix: rewrite all first-person as bare imperatives or second-person.
 
 MAJOR
-  [D1] Description uses `|` scalar instead of `>` folded scalar — folded scalar is the
-       convention for concise descriptions. Fix: rewrite as `>` scalar, 50-70 tokens.
   [D3] No persona statement — first sentence does not establish role and domain.
        Fix: begin with "You are a [role] specializing in [domain]."
   [D3] No output format section — callers cannot predict structure of returned summary.
@@ -56,6 +54,8 @@ MAJOR
        Fix: add tools block sequence (Read, Grep, Glob)
 
 MINOR
+  [D1] Description uses `|` scalar instead of `>` folded scalar — folded scalar is the
+       convention for concise descriptions. Fix: rewrite as `>` scalar, 50-70 tokens.
   [D2] `color` absent — no visual identity in UI.
        Fix: add color: cyan (information gathering / extraction semantic).
   [D3] No edge cases — what happens if no log file path is provided?

@@ -1,7 +1,9 @@
 # Sample Analysis: create-skill
 
 This is a complete example of an improve-skill effectiveness analysis run against
-`create-skill`. Use it to calibrate the expected depth and format.
+`create-skill`. Use it to calibrate the expected depth and format. Illustrative only: it
+was run against an earlier `create-skill` (one with a docs-fetch Phase 0 and no lint
+hand-off), so its phase numbers and findings do not match the current file.
 
 ---
 
@@ -18,7 +20,7 @@ requirements and receives a complete SKILL.md, ready to deliver.
 
 Representative request: "Create a skill that reviews pull requests for security issues."
 
-**Stuck point — Phase 0 (fetch docs):** The phase launches a Task with
+**Stuck point — Phase 0 (fetch docs):** The phase launches an Agent with
 `subagent_type=claude-code-guide` to check for new frontmatter options. If the subagent
 fails or returns nothing new, the phase continues. But there is no instruction for what to
 do if the subagent returns conflicting information (e.g., a field has changed its valid

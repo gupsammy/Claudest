@@ -95,8 +95,8 @@ default, and an example invocation.
 **Stderr for diagnostic messages** — progress notes, warnings, verbose logging go to
 stderr. Claude ignores stderr by default; it doesn't pollute the captured result.
 
-**Exit codes** — `0` for success, `1` for usage errors (wrong args), `2` for runtime
-errors (file not found, parse failure). Claude checks exit codes implicitly; a non-zero
+**Exit codes** — `0` for success, `1` for runtime errors (file not found, parse failure,
+validation failed), `2` for usage errors (wrong args; `argparse` already exits 2). Claude checks exit codes implicitly; a non-zero
 exit signals failure and stops the workflow.
 
 **Structured output for multi-field results** — if the script returns more than one

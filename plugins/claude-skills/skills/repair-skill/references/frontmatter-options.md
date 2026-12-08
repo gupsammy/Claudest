@@ -1,8 +1,9 @@
 # Frontmatter Options Reference
 
-Complete reference for auditing skill and command frontmatter. Load this before running
-Dimension 2 audits. Every field listed here is the full set of valid options — anything
-not on this list is not a valid frontmatter key.
+Reference for auditing skill and command frontmatter. Load this before running
+Dimension 2 audits. Claude Code accepts more keys than are described here (for example
+`when_to_use`, `disallowed-tools`, `background`, `license`, `metadata`); check the current
+skills docs before flagging a key as invalid.
 
 ## Fields
 
@@ -18,7 +19,7 @@ be third-person for skills ("This skill should be used when..."), verb-first und
 chars for commands.
 
 Audit rules for description quality:
-- **Token budget:** Under 150 tokens for most skills, 200 absolute max. Anthropic's hard limit is 1024 characters (~250 tokens); descriptions over 250 characters are truncated in the skill listing. Prioritize trigger phrases over explanatory prose.
+- **Token budget:** Under 150 tokens for most skills, 200 absolute max. Anthropic's hard limit is 1024 characters (~250 tokens); the skill listing truncates `description` plus `when_to_use` at 1,536 characters. Prioritize trigger phrases over explanatory prose.
 - **Trigger phrase derivation:** Phrases should be verbatim user speech — the exact words someone would type, not formalized paraphrases. "fix my skill" triggers better than "skill remediation workflow."
 - **Negative triggers:** In crowded domains (multiple skills with overlapping concerns), include "Not for X" or "Don't use for Y" to sharpen the routing decision boundary.
 - **3–5 varied trigger phrases minimum.** Single-phrase descriptions have high miss rates. Include naive phrasing from a user who has never heard of this skill.
@@ -46,7 +47,7 @@ is a security and scope constraint — use it to limit blast radius for sensitiv
 | `Bash(pytest:*)` | Execution | Scoped to pytest commands only |
 | `WebFetch` | Web | Fetches a specific URL; distinct from search |
 | `WebSearch` | Web | Queries a search engine |
-| `Task` | Orchestration | Spawns subagents |
+| `Agent` | Orchestration | Spawns subagents (named `Task` before Claude Code 2.1.63) |
 | `AskUserQuestion` | Interaction | Required for any mid-workflow user decision |
 | `Skill` | Invocation | Required to invoke other skills programmatically |
 | `NotebookEdit` | Notebooks | Jupyter-specific; omit unless skill touches `.ipynb` |
@@ -67,7 +68,7 @@ restriction is a security and scope risk.
 | Tier | Tools | Why | When to restrict |
 |------|-------|-----|------------------|
 | **Always allow** | `Read`, `Grep`, `Glob` | Read-only, no side effects | Only if skill must be strictly read-only |
-| **Usually allow** | `Edit`, `Write`, `WebSearch`, `WebFetch`, `Task` | Core work tools | Restrict if skill is deliberately non-modifying |
+| **Usually allow** | `Edit`, `Write`, `WebSearch`, `WebFetch`, `Agent` | Core work tools | Restrict if skill is deliberately non-modifying |
 | **Scope Bash** | `Bash(git:*)`, `Bash(npm:*)`, `Bash(pytest:*)` | Highest blast radius — scope to known commands | Never allow unrestricted `Bash` unless tool scope is genuinely unknown |
 | **Require if interactive** | `AskUserQuestion` | Required any time the skill needs user decisions | Omit only if the skill is fully automated |
 | **Require if delegating** | `Skill` | Required to invoke other skills programmatically | Omit if no delegation |
@@ -126,8 +127,14 @@ shouldn't clutter the command menu.
 
 ### `disable-model-invocation` (boolean)
 
-Commands only. Prevents Claude from auto-loading this skill based on its description.
-Forces manual invocation only. Default: `false`.
+Prevents Claude from loading the skill on its own; the user can still run it with
+`/name`. Also keeps it from being preloaded into subagents. Default: `false`.
+
+### `model` (string)
+
+Model to run the skill with: a `/model` value, or `inherit` for the active model.
+
+Audit rule: a pinned model needs a reason the skill can't run on the session's model.
 
 ### `argument-hint` (string)
 
@@ -157,8 +164,8 @@ Audit rule: `agent` without `context: fork` is dead config — flag it.
 
 ### `effort` (string)
 
-Override session effort level: `low`, `medium`, `high`, `max` (max is Opus 4.6 only).
-Use high/max for skills requiring deep reasoning; low for simple lookup skills.
+Override session effort level: `low`, `medium`, `high`, `xhigh`, `max`; which levels are
+available depends on the model. Use high/xhigh/max for skills requiring deep reasoning; low for simple lookup skills.
 
 ### `paths` (string or list)
 

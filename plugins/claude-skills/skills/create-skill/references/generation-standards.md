@@ -1,7 +1,7 @@
 # Generation Standards
 
 Reference checklist and quality standards for evaluating generated skills and commands.
-Load during Phase 5 (Evaluate) before finalizing.
+Load during Phase 4 (Evaluate) before finalizing.
 
 ---
 
@@ -42,7 +42,7 @@ Before finalizing a skill or command:
 - [ ] Uses third person ("This skill should be used when...")
 - [ ] Includes specific trigger phrases users would say
 - [ ] Trigger phrases derived from user's actual words, not formalized paraphrases
-- [ ] Under 100 tokens (150 absolute max)
+- [ ] Under 150 tokens (200 absolute max)
 - [ ] Negative triggers present if adjacent skills could false-trigger
 - [ ] Lists concrete scenarios ("create X", "configure Y")
 - [ ] Not vague or generic

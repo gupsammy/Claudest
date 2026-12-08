@@ -47,13 +47,13 @@ hooks:
 # Execution context
 context: fork                       # Run in a subagent (isolates from conversation)
 agent: Explore                      # Subagent type when context: fork (default: general-purpose)
-effort: high                        # Override session effort: low | medium | high | max (max: Opus 4.6 only)
+effort: high                        # Override session effort: low | medium | high | xhigh | max (levels depend on the model)
 paths: "*.py,src/**/*.ts"           # Glob patterns limiting auto-activation to matching files
 shell: bash                         # Shell for bang+backtick inline-command blocks: bash (default) or powershell
 
 # Behavior modifiers
 user-invocable: true                # Show in /command menu (default true)
-disable-model-invocation: true      # Prevent programmatic invocation (commands only)
+disable-model-invocation: true      # Only the user can invoke it (via /name); Claude won't auto-load it
 argument-hint: "[arg1] [arg2]"      # Document expected arguments; quote if value contains [...]
 ---
 ```
@@ -87,12 +87,12 @@ hooks:
 # Execution context
 context: fork                       # Run in a subagent (isolates from conversation)
 agent: Explore                      # Subagent type when context: fork (default: general-purpose)
-effort: high                        # Override session effort: low | medium | high | max (max: Opus 4.6 only)
+effort: high                        # Override session effort: low | medium | high | xhigh | max (levels depend on the model)
 paths: "*.py,src/**/*.ts"           # Glob patterns limiting auto-activation to matching files
 shell: bash                         # Shell for bang+backtick inline-command blocks: bash (default) or powershell
 
-# Behavior modifiers (commands)
-disable-model-invocation: true      # Prevent programmatic invocation (commands only)
+# Behavior modifiers
+disable-model-invocation: true      # Only the user can invoke it (via /name); Claude won't auto-load it
 ```
 
 **Hooks structure:** Each hook event (PreToolUse, PostToolUse, Stop, SessionStart, etc.)
@@ -121,7 +121,7 @@ The two layers are complementary, not interchangeable: verbatim phrases optimize
 - **Third-person framing is a routing signal.** "This skill should be used when..." reads as a condition to test. "Use this skill when..." reads as an instruction to execute. The routing model treats these differently.
 - **Include negative triggers for adjacent domains.** Explicit exclusions sharpen the decision boundary. Add "Not for X" when the skill could plausibly false-trigger on a related domain.
 - **The description is always in context.** Every session pays the token cost of every skill's description. Keep it dense — the routing directive eliminates the need for exhaustive trigger phrase lists.
-- **Keep descriptions under 150 tokens (200 absolute max).** Anthropic's hard limit is 1024 characters (~250 tokens). Descriptions longer than 250 characters are truncated. The routing directive adds ~20-30 tokens — the budget accommodates it.
+- **Keep descriptions under 150 tokens (200 absolute max).** Anthropic's hard limit is 1024 characters (~250 tokens). The skill listing truncates `description` plus `when_to_use` at 1,536 characters. The routing directive adds ~20-30 tokens — the budget accommodates it.
 - **Use `>` scalar, not `|`.** Folded scalar (`>`) collapses newlines to spaces — correct for descriptions. Literal scalar (`|`) preserves newlines, which can break parsing.
 
 ```yaml
@@ -168,7 +168,9 @@ For `hooks`, `context`, `effort`, and `paths` — see Advanced Field Reference b
 
 - **`shell`** — Shell for inline !\`cmd\` blocks and ` ```! ` fenced blocks: bash (default) or powershell. Setting powershell runs inline shell commands via PowerShell on Windows. Requires `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` env var for inline bang-prefix commands to execute via PowerShell.
 
-- **`disable-model-invocation: true`** — Commands only. Prevents Claude from auto-loading based on description. Has no effect on skills — use `user-invocable: false` instead.
+- **`disable-model-invocation: true`** — Prevents Claude from loading the skill on its own; the user can still run it with `/name`. Use for skills with side effects the user should trigger deliberately (deploy, send, publish).
+
+- **`model`** — Model to run the skill with: a `/model` value, or `inherit` for the active model. Omit unless the skill needs a specific model.
 
 - **`user-invocable`** — Whether the skill appears in the `/` command menu. Default `true`. Set to `false` for background-knowledge skills that should trigger automatically but not appear as slash commands.
 
@@ -182,13 +184,12 @@ These fields add execution control, lifecycle hooks, and platform-specific behav
 
 - **`context: fork`** — Run the skill in an isolated subagent. The skill content becomes the subagent's prompt; it won't have access to conversation history. Use for task-type skills (deploy, generate, research) where isolation prevents accidental side effects. Pair with `agent` to choose the subagent type (Explore, Plan, general-purpose, or a custom agent from `.claude/agents/`).
 
-- **`effort`** — Override session effort level for this skill. Options: low, medium, high, max (max is Opus 4.6 only). Use high/max for skills requiring deep reasoning; low for simple lookup skills.
+- **`effort`** — Override session effort level for this skill. Options: low, medium, high, xhigh, max; which levels are available depends on the model. Use high/xhigh/max for skills requiring deep reasoning; low for simple lookup skills.
 
 - **`paths`** — Glob patterns (comma-separated or YAML list) limiting auto-activation. When set, Claude loads the skill automatically only when working with files matching the patterns. Use for language-specific or framework-specific skills.
 
 - **`shell`** — Shell for inline !\`cmd\` blocks and ` ```! ` fenced blocks: bash (default) or powershell. Setting powershell runs inline shell commands via PowerShell on Windows. Requires `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` env var for inline bang-prefix commands to execute via PowerShell.
 
-- **`disable-model-invocation: true`** — Commands only. Prevents Claude from auto-loading based on description. Has no effect on skills — use `user-invocable: false` instead for skills you want to hide from auto-triggering.
 
 ---
 
@@ -201,7 +202,7 @@ Default generous, restrict only when needed. The principle: restrict tools that 
 | Tier | Tools | Why |
 |------|-------|-----|
 | **Always allow** | Read, Grep, Glob | Read-only, no side effects |
-| **Usually allow** | Edit, Write, WebSearch, WebFetch, Task | Core work tools; restrict if skill is deliberately read-only |
+| **Usually allow** | Edit, Write, WebSearch, WebFetch, Agent | Core work tools; restrict if skill is deliberately read-only |
 | **Scope Bash** | `Bash(git:*)`, `Bash(npm:*)`, `Bash(pytest:*)` | Bash is the highest blast-radius tool — scope to known commands |
 | **If interactive** | AskUserQuestion | Required any time the skill needs user decisions mid-workflow |
 | **If delegating** | Skill | Required to invoke other skills programmatically |

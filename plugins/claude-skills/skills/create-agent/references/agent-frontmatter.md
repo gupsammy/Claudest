@@ -42,7 +42,7 @@ Use `>` folded scalar. Target 50-70 tokens. No `<example>` blocks.
 
 Model the agent uses. Default: `inherit` (recommended for most cases).
 
-Accepts aliases or full model IDs (e.g., `claude-opus-4-6`, `claude-sonnet-4-6`).
+Accepts aliases or full model IDs (e.g., `claude-opus-5-5`, `claude-sonnet-5-5`).
 
 | Value | Use when |
 |-------|----------|
@@ -50,7 +50,7 @@ Accepts aliases or full model IDs (e.g., `claude-opus-4-6`, `claude-sonnet-4-6`)
 | `sonnet` | Complex multi-step reasoning, code analysis, generation tasks |
 | `haiku` | Fast, cheap tasks with simple structure (classification, extraction) |
 | `opus` | Highest-complexity reasoning; use sparingly — cost scales |
-| Full model ID | Pin to a specific model version (e.g., `claude-sonnet-4-6`) |
+| Full model ID | Pin to a specific model version (e.g., `claude-sonnet-5-5`) |
 
 Model resolution order (first match wins):
 1. `CLAUDE_CODE_SUBAGENT_MODEL` environment variable
@@ -111,8 +111,8 @@ Unscoped `Bash` grants full shell access — the highest blast-radius tool.
 **Scoping Agent:** For agents running as main thread via `--agent`, restrict which subagents
 they can spawn using `Agent(worker, researcher)` syntax. Without parentheses (`Agent`),
 any subagent can be spawned. If `Agent` is omitted from `tools` entirely, the agent cannot
-spawn subagents. This restriction only applies to `--agent` mode — subagents cannot spawn
-other subagents regardless.
+spawn subagents. Subagents can also spawn subagents of their own, up to a nesting limit
+(three layers by default).
 
 ### `disallowedTools`
 
@@ -212,7 +212,8 @@ Default: inherits from session.
 | `low` | Fast, cheap tasks — classification, extraction, simple lookups |
 | `medium` | Balanced reasoning — most agents |
 | `high` | Deep multi-step reasoning, complex code analysis |
-| `max` | Maximum thinking depth (Opus 4.6 only) |
+| `xhigh` | Long agentic and coding work on models that offer it |
+| `max` | Maximum thinking depth; available levels depend on the model |
 
 ### `initialPrompt`
 
@@ -284,7 +285,7 @@ ignored when loading agents from a plugin. Copy the agent to `.claude/agents/` o
 |-------|----------|---------|-------|
 | `name` | Yes | — | lowercase-hyphens, 3-50 chars |
 | `description` | Yes | — | "Use this agent when..." — concise `>` scalar, 50-70 tokens, no examples |
-| `model` | No | `inherit` | inherit/sonnet/haiku/opus or full model ID (e.g., `claude-sonnet-4-6`) |
+| `model` | No | `inherit` | inherit/sonnet/haiku/opus or full model ID (e.g., `claude-sonnet-5-5`) |
 | `color` | No | — | red/blue/green/yellow/purple/orange/pink/cyan |
 | `tools` | No | all tools | Least-privilege allowlist; supports `Agent(type)` scoping |
 | `disallowedTools` | No | none | Explicit denylist; removes from inherited pool before `tools` allowlist |
@@ -294,7 +295,7 @@ ignored when loading agents from a plugin. Copy the agent to `.claude/agents/` o
 | `background` | No | false | Run as background task (auto-denies unpre-approved permissions) |
 | `isolation` | No | none | Only value: `worktree` |
 | `memory` | No | none | user/project/local — enables persistent cross-session learning |
-| `effort` | No | inherit | low/medium/high/max (max is Opus 4.6 only) |
+| `effort` | No | inherit | low/medium/high/xhigh/max (levels depend on the model) |
 | `initialPrompt` | No | none | First user turn when running as session agent via `--agent` |
 | `hooks` | No | none | PreToolUse/PostToolUse/Stop with matcher/command structure |
 | `mcpServers` | No | none | String references or inline server definitions |

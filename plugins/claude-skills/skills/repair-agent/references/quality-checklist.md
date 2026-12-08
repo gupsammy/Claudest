@@ -10,9 +10,9 @@ repair meets the bar, then run the checklist item by item.
 A fully improved agent satisfies all of the following:
 
 **Voice:**
-- System prompt is second-person throughout — no first-person, no third-person
+- System prompt addresses the agent (second person or bare imperatives) — no first-person, no third-person
 - Persona established in the first sentence
-- Process steps are numbered, sequential, and imperative
+- Process steps are numbered where order matters; judgment work states outcome, constraints, and how to check the result
 
 **Description:**
 - Starts with "Use this agent when..." (exact routing pattern)
@@ -42,11 +42,11 @@ A fully improved agent satisfies all of the following:
 - [ ] Proactive hint included if agent fires after events
 
 **System Prompt:**
-- [ ] Written entirely in second person
+- [ ] Addresses the agent directly (second person or bare imperatives)
 - [ ] No first-person language ("I will", "I'll", "I am")
 - [ ] Bare imperatives in process steps are acceptable; only first-person breaks the contract
 - [ ] First sentence is a persona statement ("You are a [role] specializing in [domain]")
-- [ ] Process steps are numbered and each has a clear completion criterion
+- [ ] Order-dependent steps are numbered and each has a clear completion criterion; judgment work states how to check the result
 - [ ] Output format section is present and explicit
 - [ ] Edge cases section is present
 

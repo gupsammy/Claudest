@@ -21,8 +21,17 @@ MAX_SKILL_NAME_LENGTH = 64
 ALLOWED_FRONTMATTER = {
     "name",
     "description",
+    "when_to_use",
     "allowed-tools",
+    "disallowed-tools",
     "hooks",
+    "context",
+    "agent",
+    "effort",
+    "model",
+    "paths",
+    "shell",
+    "background",
     "user-invocable",
     "disable-model-invocation",
     "argument-hint",
@@ -151,7 +160,7 @@ def main():
     if len(sys.argv) != 2:
         print("Usage: validate_skill.py <skill_directory>")
         print("Example: validate_skill.py ~/.claude/skills/my-skill")
-        sys.exit(1)
+        sys.exit(2)
 
     skill_path = sys.argv[1]
     print(f"Validating: {skill_path}")

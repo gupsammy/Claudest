@@ -41,10 +41,10 @@ the skill produce accurate output; not routing guidance.
 
 ---
 
-## D4 / Task/Skill invocation prose
+## D4 / Agent/Skill invocation prose
 
 Natural language inside a fenced block describing how to call Claude's own tools is the
-idiomatic skill instruction format — `Use Task tool with subagent_type=X: "..."` is how
+idiomatic skill instruction format — `Use Agent tool with subagent_type=X: "..."` is how
 skills correctly instruct Claude. Do not flag this as a vague script reference.
 
 Only flag D4 prose as a violation when it refers to *user-facing scripts or deterministic
@@ -55,7 +55,7 @@ condition, and the exact invocation command.
 invocation → major violation (deterministic script reference is vague).
 
 **Do not flag this:** Body has a code block:
-`Use Task tool with subagent_type=claude-code-guide: "List current frontmatter options"`
+`Use Agent tool with subagent_type=claude-code-guide: "List current frontmatter options"`
 → idiomatic instruction to Claude to use a built-in tool; not a script reference.
 
 ---

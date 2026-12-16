@@ -1,6 +1,5 @@
 """Message kinds: session content the harness stores outside user/assistant
-entries reaches memory, and each kind is searchable or not as the spec says
-(docs/memory-ingestion-kinds-spec.md)."""
+entries reaches memory, and each kind is searchable or not by its kind."""
 
 from __future__ import annotations
 
@@ -182,6 +181,27 @@ class TestSyncStoresEveryKind:
         n = conn.execute("SELECT COUNT(*) FROM messages WHERE content LIKE '%narwhalfork%'").fetchone()[0]
         assert n == 1
 
+    def test_mid_turn_message_repeating_an_earlier_turn_is_kept(self, conn, tmp_path):
+        def entry(i, kind, **body):
+            return {"type": kind, "uuid": f"r{i}", "parentUuid": f"r{i - 1}" if i else None,
+                    "timestamp": _ts(i), "sessionId": SID, **body}
+
+        said = {"message": {"role": "user", "content": "continue"}}
+        queued = {"attachment": {"type": "queued_command", "prompt": "continue",
+                                 "humanTurn": True, "origin": {"kind": "human"}}}
+        reply = {"message": {"role": "assistant", "content": [{"type": "text", "text": "Working."}]}}
+        entries = [entry(0, "user", **said), entry(1, "assistant", **reply),
+                   entry(2, "attachment", **queued), entry(3, "assistant", **reply),
+                   # two more queued, only one of them delivered later as a normal turn
+                   entry(4, "attachment", **queued), entry(5, "attachment", **queued),
+                   entry(6, "assistant", **reply), entry(7, "user", **said)]
+        path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries)
+        sync_session(conn, path, path.parent)
+        stored = [r[0] for r in conn.execute(
+            "SELECT uuid FROM messages WHERE content = 'continue' AND kind = 'typed' ORDER BY timestamp")]
+        # r7 absorbs the nearest prompt before it (r5); r2 and r4 were mid-turn.
+        assert stored == ["r0", "r2", "r4", "r7"]
+
     def test_sync_corrects_a_row_stored_under_the_old_rules(self, synced):
         conn, path = synced
         conn.execute("UPDATE messages SET kind = NULL, is_notification = 0 WHERE content LIKE '[Request interrupted%'")
@@ -236,6 +256,14 @@ class TestForkLink:
         path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries)
         sync_session(conn, path, path.parent)
         assert conn.execute("SELECT forked_from FROM sessions WHERE uuid = ?", (SID,)).fetchone() == (PARENT_SID,)
+
+    def test_subagent_transcript_is_not_a_fork(self, conn, tmp_path):
+        entries = _transcript(session_id=PARENT_SID)
+        for e in entries:
+            e["isSidechain"] = True
+        path = _write(tmp_path / "-test-project" / "agent-abc123.jsonl", entries)
+        sync_session(conn, path, path.parent)
+        assert conn.execute("SELECT forked_from FROM sessions").fetchone() == (None,)
 
     def test_plain_session_has_no_parent(self, synced):
         conn, _ = synced

@@ -95,12 +95,12 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
     attach_synthetic puts it on every branch that holds the anchor.
     """
     out: list[dict] = []
-    queued: list[dict] = []
-    user_texts: set[str] = set()
+    queued: list[tuple[int, dict]] = []
+    user_texts: dict[str, list[int]] = {}  # text -> line numbers, ascending
     tool_names: dict[str, str] = {}
 
     with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
+        for lineno, line in enumerate(f):
             if '"queued_command"' not in line and '"tool_' not in line and '"user"' not in line:
                 continue
             try:
@@ -114,7 +114,7 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
             if entry_type == "attachment":
                 att = obj.get("attachment") or {}
                 if att.get("type") == "queued_command" and att.get("prompt"):
-                    queued.append(obj)
+                    queued.append((lineno, obj))
                 continue
 
             content = (obj.get("message") or {}).get("content")
@@ -134,7 +134,7 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                                                   obj, "assistant", "agent_brief", text))
             elif entry_type == "user":
                 if isinstance(content, str):
-                    user_texts.add(content.strip())
+                    user_texts.setdefault(content.strip(), []).append(lineno)
                     continue
                 if not isinstance(content, list):
                     continue
@@ -142,7 +142,7 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                     if not isinstance(block, dict):
                         continue
                     if block.get("type") == "text":
-                        user_texts.add(block.get("text", "").strip())
+                        user_texts.setdefault(block.get("text", "").strip(), []).append(lineno)
                     if block.get("type") != "tool_result" or block.get("is_error"):
                         continue
                     name = tool_names.get(block.get("tool_use_id", ""))
@@ -156,13 +156,22 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                         out.append(_synthetic(session_uuid, "answer", block["tool_use_id"],
                                               obj, "user", "answer", text))
 
-    for obj in queued:
+    # Not every queued prompt is absorbed mid-turn; one delivered as a normal
+    # turn is a user entry later in the file. An earlier entry with the same
+    # text is a separate turn. Each later entry absorbs one prompt, the nearest
+    # before it, so pair from the last prompt back.
+    delivered: set[str] = set()
+    for lineno, obj in reversed(queued):
+        lines = user_texts.get(_block_text(obj["attachment"]["prompt"]), [])
+        if lines and lines[-1] > lineno:
+            lines.pop()
+            delivered.add(obj["uuid"])
+
+    for _, obj in queued:
+        if obj["uuid"] in delivered:
+            continue
         att = obj["attachment"]
         prompt = att["prompt"]
-        # Not every queued prompt is absorbed mid-turn; one delivered as a
-        # normal turn is already a user entry.
-        if _block_text(prompt) in user_texts:
-            continue
         if att.get("humanTurn") or (att.get("origin") or {}).get("kind") == "human":
             kind = "typed"
         else:
@@ -192,6 +201,9 @@ def forked_from(all_entries: list[dict], session_uuid: str) -> str | None:
     """Parent session of a forked or resumed transcript: the sessionId its copied entries carry."""
     counts: dict[str, int] = {}
     for entry in all_entries:
+        # A subagent transcript carries its parent's sessionId; it is not a fork.
+        if entry.get("isSidechain"):
+            continue
         sid = entry.get("sessionId")
         if sid and sid != session_uuid:
             counts[sid] = counts.get(sid, 0) + 1

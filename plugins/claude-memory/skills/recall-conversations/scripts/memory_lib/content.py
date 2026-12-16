@@ -120,12 +120,15 @@ def is_teammate_message(content) -> bool:
 
 # User-role messages the harness writes on the person's behalf. Kept out of
 # exchanges, topics and summaries because the person did not type them.
-_HARNESS_PREFIXES = (
+_COMPACTION_PREFIXES = (
     "This session is being continued from a previous conversation",  # compaction summary
     "<artifact-content-authored-by-others/>",  # claude.ai summarized conversation
-    "<ci-monitor-event>",  # desktop PR monitor
-    "Another Claude session sent a message:",  # inter-session message
-    "<agent-message",
+)
+_SESSION_MESSAGE_PREFIXES = ("Another Claude session sent a message:", "<agent-message")
+_HARNESS_PREFIXES = (
+    _COMPACTION_PREFIXES
+    + ("<ci-monitor-event>",)  # desktop PR monitor
+    + _SESSION_MESSAGE_PREFIXES
 )
 
 
@@ -152,13 +155,10 @@ def is_bare_command(content) -> bool:
 
 # Message kinds (messages.kind). is_notification says "not a typed turn" and
 # drives exchange counts, summaries and embeddings; kind decides search and
-# display. See docs/memory-ingestion-kinds-spec.md.
+# display.
 TYPED_KINDS = ("typed", "scheduled", "assistant")
 # Not typed by the person, but worth recalling: these join the search body.
 SEARCHABLE_KINDS = ("answer", "agent_brief", "agent_report", "session_message", "shell")
-
-_COMPACTION_PREFIXES = _HARNESS_PREFIXES[:2]
-_SESSION_MESSAGE_PREFIXES = ("Another Claude session sent a message:", "<agent-message")
 
 
 def searchable_sql(alias: str = "m") -> str:

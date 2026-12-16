@@ -216,6 +216,14 @@ class TestSyncStoresEveryKind:
         body = _active(conn)[1]
         assert body.count("fix the tests") == 1 and body.count("then lint") == 1
 
+    def test_image_only_turn_ends_the_wait_for_a_delivery(self, conn, tmp_path):
+        image = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}}]
+        entries = self._chain(("user", "start"), ("queued", "continue"), ("assistant", "Working."),
+                              ("user", image), ("assistant", "Seen."), ("user", "continue"))
+        path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries)
+        sync_session(conn, path, path.parent)
+        assert self._typed(conn, "continue") == ["t1", "t5"]
+
     def test_prompt_stored_by_a_sync_before_its_delivery_is_hidden_after(self, conn, tmp_path):
         entries = self._chain(("user", "start"), ("queued", "fix the tests"), ("assistant", "Working."),
                               ("user", "fix the tests"), ("assistant", "Fixed."))

@@ -99,12 +99,18 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
     pending: list[dict] = []  # queued prompts no typed turn has followed yet
     delivered: set[str] = set()
 
-    def typed_turn(texts: list[str]) -> None:
+    def typed_turn(texts: list[str], wordless: bool = False) -> None:
         # A queued prompt that is not absorbed mid-turn is delivered as the
         # next typed turn, so that turn is its only possible copy. Any other
-        # typed turn means the prompts still pending were absorbed. One user
-        # entry is one turn, whatever context blocks ride along with it.
+        # typed turn, one with no text (an image) included, means the prompts
+        # still pending were absorbed. One user entry is one turn, whatever
+        # context blocks ride along with it.
+        # Known limit: a mid-turn prompt typed again as the very next turn
+        # reads as delivered and is hidden; the transcript cannot tell them apart.
         typed = [t for t in texts if not classify_user_text(t)[1]]
+        if wordless and not typed:
+            pending.clear()
+            return
         matched = False
         for text in typed:
             for obj in reversed(pending):
@@ -157,8 +163,10 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                     continue
                 if not isinstance(content, list):
                     continue
+                kinds = [b.get("type") for b in content if isinstance(b, dict)]
                 typed_turn([b.get("text", "").strip() for b in content
-                            if isinstance(b, dict) and b.get("type") == "text"])
+                            if isinstance(b, dict) and b.get("type") == "text"],
+                           wordless=any(k not in ("text", "tool_result") for k in kinds))
                 for block in content:
                     if not isinstance(block, dict):
                         continue

@@ -179,8 +179,55 @@ class TestSyncStoresEveryKind:
                         "message": {"role": "user", "content": "also check the narwhalfork case"}})
         path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries)
         sync_session(conn, path, path.parent)
-        n = conn.execute("SELECT COUNT(*) FROM messages WHERE content LIKE '%narwhalfork%'").fetchone()[0]
-        assert n == 1
+        assert self._typed(conn, "also check the narwhalfork case") == ["dup"]
+        assert _active(conn)[1].count("narwhalfork") == 1
+
+    @staticmethod
+    def _typed(conn, content: str) -> list[str]:
+        return [r[0] for r in conn.execute(
+            "SELECT uuid FROM messages WHERE content = ? AND kind = 'typed' ORDER BY timestamp", (content,))]
+
+    @staticmethod
+    def _chain(*specs) -> list[dict]:
+        """Entries from (type, payload): user text or blocks, assistant, or a queued human prompt."""
+        entries = []
+        for i, (kind, payload) in enumerate(specs):
+            entry = {"uuid": f"t{i}", "parentUuid": f"t{i - 1}" if i else None,
+                     "timestamp": _ts(i), "sessionId": SID}
+            if kind == "queued":
+                entry.update(type="attachment", attachment={
+                    "type": "queued_command", "prompt": payload, "humanTurn": True, "origin": {"kind": "human"}})
+            else:
+                content = [{"type": "text", "text": payload}] if kind == "assistant" else payload
+                entry.update(type=kind, message={"role": kind, "content": content})
+            entries.append(entry)
+        return entries
+
+    def test_delivery_with_a_context_block_is_not_stored_twice(self, conn, tmp_path):
+        ide = {"type": "text", "text": "<ide_opened_file>parser.py</ide_opened_file>"}
+        entries = self._chain(
+            ("user", "start"), ("queued", "fix the tests"), ("queued", "then lint"), ("assistant", "Working."),
+            ("user", [ide, {"type": "text", "text": "fix the tests"}]), ("assistant", "Fixed."),
+            ("user", [{"type": "text", "text": "then lint"}, ide]))
+        path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries)
+        sync_session(conn, path, path.parent)
+        assert self._typed(conn, "fix the tests") == []  # only inside t4, with its context block
+        assert self._typed(conn, "then lint") == []
+        body = _active(conn)[1]
+        assert body.count("fix the tests") == 1 and body.count("then lint") == 1
+
+    def test_prompt_stored_by_a_sync_before_its_delivery_is_hidden_after(self, conn, tmp_path):
+        entries = self._chain(("user", "start"), ("queued", "fix the tests"), ("assistant", "Working."),
+                              ("user", "fix the tests"), ("assistant", "Fixed."))
+        path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries[:3])
+        sync_session(conn, path, path.parent)
+        assert self._typed(conn, "fix the tests") == ["t1"]
+        _write(path, entries)
+        sync_session(conn, path, path.parent)
+        assert self._typed(conn, "fix the tests") == ["t3"]
+        _, body, exchanges = _active(conn)
+        assert body.count("fix the tests") == 1
+        assert exchanges == 2
 
     def test_mid_turn_message_repeating_an_earlier_turn_is_kept(self, conn, tmp_path):
         def entry(i, kind, **body):

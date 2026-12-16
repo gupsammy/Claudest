@@ -99,18 +99,22 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
     pending: list[dict] = []  # queued prompts no typed turn has followed yet
     delivered: set[str] = set()
 
-    def typed_turn(text: str) -> None:
+    def typed_turn(texts: list[str]) -> None:
         # A queued prompt that is not absorbed mid-turn is delivered as the
         # next typed turn, so that turn is its only possible copy. Any other
-        # typed turn means the prompts still pending were absorbed.
-        if classify_user_text(text)[1]:
-            return
-        for obj in reversed(pending):
-            if _block_text(obj["attachment"]["prompt"]) == text:
-                pending.remove(obj)
-                delivered.add(obj["uuid"])
-                return
-        pending.clear()
+        # typed turn means the prompts still pending were absorbed. One user
+        # entry is one turn, whatever context blocks ride along with it.
+        typed = [t for t in texts if not classify_user_text(t)[1]]
+        matched = False
+        for text in typed:
+            for obj in reversed(pending):
+                if _block_text(obj["attachment"]["prompt"]) == text:
+                    pending.remove(obj)
+                    delivered.add(obj["uuid"])
+                    matched = True
+                    break
+        if typed and not matched:
+            pending.clear()
     tool_names: dict[str, str] = {}
 
     with open(filepath, "r", encoding="utf-8", errors="replace") as f:
@@ -149,15 +153,15 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                                                   obj, "assistant", "agent_brief", text))
             elif entry_type == "user":
                 if isinstance(content, str):
-                    typed_turn(content.strip())
+                    typed_turn([content.strip()])
                     continue
                 if not isinstance(content, list):
                     continue
+                typed_turn([b.get("text", "").strip() for b in content
+                            if isinstance(b, dict) and b.get("type") == "text"])
                 for block in content:
                     if not isinstance(block, dict):
                         continue
-                    if block.get("type") == "text":
-                        typed_turn(block.get("text", "").strip())
                     if block.get("type") != "tool_result" or block.get("is_error"):
                         continue
                     name = tool_names.get(block.get("tool_use_id", ""))
@@ -172,11 +176,13 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                                               obj, "user", "answer", text))
 
     for obj in queued:
-        if obj["uuid"] in delivered:
-            continue
         att = obj["attachment"]
         prompt = att["prompt"]
-        if att.get("humanTurn") or (att.get("origin") or {}).get("kind") == "human":
+        if obj["uuid"] in delivered:
+            # Stored hidden, not skipped: a sync that ran before the delivery
+            # stored this prompt as a typed turn, and only a row can correct it.
+            kind = "harness"
+        elif att.get("humanTurn") or (att.get("origin") or {}).get("kind") == "human":
             kind = "typed"
         else:
             kind = classify_user_text(prompt)[0]

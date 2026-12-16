@@ -224,6 +224,22 @@ class TestSyncStoresEveryKind:
         sync_session(conn, path, path.parent)
         assert self._typed(conn, "continue") == ["t1", "t5"]
 
+    @pytest.mark.parametrize("shape", ["meta_image", "meta_text", "tool_result_with_image"])
+    def test_entry_that_is_not_a_turn_does_not_end_the_wait(self, conn, tmp_path, shape):
+        image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}}
+        between = {
+            "meta_image": [image],
+            "meta_text": "Base directory for this skill: /tmp/skill",
+            "tool_result_with_image": [{"type": "tool_result", "tool_use_id": "tu_x", "content": "ok"}, image],
+        }[shape]
+        entries = self._chain(("user", "start"), ("queued", "fix it"), ("assistant", "Working."),
+                              ("user", between), ("assistant", "Seen."), ("user", "fix it"))
+        if shape.startswith("meta"):
+            entries[3]["isMeta"] = True
+        path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries)
+        sync_session(conn, path, path.parent)
+        assert self._typed(conn, "fix it") == ["t5"]
+
     def test_prompt_stored_by_a_sync_before_its_delivery_is_hidden_after(self, conn, tmp_path):
         entries = self._chain(("user", "start"), ("queued", "fix the tests"), ("assistant", "Working."),
                               ("user", "fix the tests"), ("assistant", "Fixed."))

@@ -158,15 +158,19 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                             out.append(_synthetic(session_uuid, "brief", block.get("id", ""),
                                                   obj, "assistant", "agent_brief", text))
             elif entry_type == "user":
+                # parse_jsonl_file never stores a meta entry, so it is no turn.
+                is_turn = not (obj.get("isMeta") and not obj.get("origin"))
                 if isinstance(content, str):
-                    typed_turn([content.strip()])
+                    if is_turn:
+                        typed_turn([content.strip()])
                     continue
                 if not isinstance(content, list):
                     continue
                 kinds = [b.get("type") for b in content if isinstance(b, dict)]
-                typed_turn([b.get("text", "").strip() for b in content
-                            if isinstance(b, dict) and b.get("type") == "text"],
-                           wordless=any(k not in ("text", "tool_result") for k in kinds))
+                if is_turn:
+                    typed_turn([b.get("text", "").strip() for b in content
+                                if isinstance(b, dict) and b.get("type") == "text"],
+                               wordless="tool_result" not in kinds and any(k != "text" for k in kinds))
                 for block in content:
                     if not isinstance(block, dict):
                         continue

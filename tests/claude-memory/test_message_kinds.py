@@ -172,7 +172,8 @@ class TestSyncStoresEveryKind:
         assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == before
 
     def test_queued_prompt_already_delivered_as_a_turn_is_not_stored_twice(self, conn, tmp_path):
-        entries = _transcript()
+        # Cut after the two queued prompts and the reply: the next typed turn is the delivery.
+        entries = _transcript()[:10]
         entries.append({"type": "user", "uuid": "dup", "parentUuid": entries[-1]["uuid"],
                         "timestamp": _ts(len(entries)), "sessionId": SID,
                         "message": {"role": "user", "content": "also check the narwhalfork case"}})
@@ -201,6 +202,26 @@ class TestSyncStoresEveryKind:
             "SELECT uuid FROM messages WHERE content = 'continue' AND kind = 'typed' ORDER BY timestamp")]
         # r7 absorbs the nearest prompt before it (r5); r2 and r4 were mid-turn.
         assert stored == ["r0", "r2", "r4", "r7"]
+
+    def test_mid_turn_message_typed_again_after_another_turn_is_kept(self, conn, tmp_path):
+        def entry(i, kind, **body):
+            return {"type": kind, "uuid": f"s{i}", "parentUuid": f"s{i - 1}" if i else None,
+                    "timestamp": _ts(i), "sessionId": SID, **body}
+
+        def said(text):
+            return {"message": {"role": "user", "content": text}}
+
+        reply = {"message": {"role": "assistant", "content": [{"type": "text", "text": "Working."}]}}
+        entries = [entry(0, "user", **said("start")),
+                   entry(1, "attachment", attachment={"type": "queued_command", "prompt": "continue",
+                                                      "humanTurn": True, "origin": {"kind": "human"}}),
+                   entry(2, "assistant", **reply), entry(3, "user", **said("something else")),
+                   entry(4, "assistant", **reply), entry(5, "user", **said("continue"))]
+        path = _write(tmp_path / "-test-project" / f"{SID}.jsonl", entries)
+        sync_session(conn, path, path.parent)
+        stored = [r[0] for r in conn.execute(
+            "SELECT uuid FROM messages WHERE content = 'continue' AND kind = 'typed' ORDER BY timestamp")]
+        assert stored == ["s1", "s5"]
 
     def test_sync_corrects_a_row_stored_under_the_old_rules(self, synced):
         conn, path = synced

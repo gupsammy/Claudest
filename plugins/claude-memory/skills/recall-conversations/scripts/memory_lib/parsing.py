@@ -95,12 +95,26 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
     attach_synthetic puts it on every branch that holds the anchor.
     """
     out: list[dict] = []
-    queued: list[tuple[int, dict]] = []
-    user_texts: dict[str, list[int]] = {}  # text -> line numbers, ascending
+    queued: list[dict] = []
+    pending: list[dict] = []  # queued prompts no typed turn has followed yet
+    delivered: set[str] = set()
+
+    def typed_turn(text: str) -> None:
+        # A queued prompt that is not absorbed mid-turn is delivered as the
+        # next typed turn, so that turn is its only possible copy. Any other
+        # typed turn means the prompts still pending were absorbed.
+        if classify_user_text(text)[1]:
+            return
+        for obj in reversed(pending):
+            if _block_text(obj["attachment"]["prompt"]) == text:
+                pending.remove(obj)
+                delivered.add(obj["uuid"])
+                return
+        pending.clear()
     tool_names: dict[str, str] = {}
 
     with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-        for lineno, line in enumerate(f):
+        for line in f:
             if '"queued_command"' not in line and '"tool_' not in line and '"user"' not in line:
                 continue
             try:
@@ -114,7 +128,8 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
             if entry_type == "attachment":
                 att = obj.get("attachment") or {}
                 if att.get("type") == "queued_command" and att.get("prompt"):
-                    queued.append((lineno, obj))
+                    queued.append(obj)
+                    pending.append(obj)
                 continue
 
             content = (obj.get("message") or {}).get("content")
@@ -134,7 +149,7 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                                                   obj, "assistant", "agent_brief", text))
             elif entry_type == "user":
                 if isinstance(content, str):
-                    user_texts.setdefault(content.strip(), []).append(lineno)
+                    typed_turn(content.strip())
                     continue
                 if not isinstance(content, list):
                     continue
@@ -142,7 +157,7 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                     if not isinstance(block, dict):
                         continue
                     if block.get("type") == "text":
-                        user_texts.setdefault(block.get("text", "").strip(), []).append(lineno)
+                        typed_turn(block.get("text", "").strip())
                     if block.get("type") != "tool_result" or block.get("is_error"):
                         continue
                     name = tool_names.get(block.get("tool_use_id", ""))
@@ -156,18 +171,7 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                         out.append(_synthetic(session_uuid, "answer", block["tool_use_id"],
                                               obj, "user", "answer", text))
 
-    # Not every queued prompt is absorbed mid-turn; one delivered as a normal
-    # turn is a user entry later in the file. An earlier entry with the same
-    # text is a separate turn. Each later entry absorbs one prompt, the nearest
-    # before it, so pair from the last prompt back.
-    delivered: set[str] = set()
-    for lineno, obj in reversed(queued):
-        lines = user_texts.get(_block_text(obj["attachment"]["prompt"]), [])
-        if lines and lines[-1] > lineno:
-            lines.pop()
-            delivered.add(obj["uuid"])
-
-    for _, obj in queued:
+    for obj in queued:
         if obj["uuid"] in delivered:
             continue
         att = obj["attachment"]

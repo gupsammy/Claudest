@@ -28,7 +28,7 @@ from memory_lib.cli_common import (
     validate_limit,
     volume_flags,
 )
-from memory_lib.formatting import format_markdown_session, format_json_sessions
+from memory_lib.formatting import fetch_transcript, format_markdown_session, format_json_sessions
 
 # Hex and dashes only: the prefixes go into a LIKE pattern, so % and _ must never pass.
 _SESSION_PREFIX_RE = re.compile(r"^[0-9a-fA-F-]{8,}$")
@@ -167,18 +167,7 @@ def get_recent_sessions(
         if summary:
             session_data["summary"] = context_summary or ""
         else:
-            notif_clause = "" if include_notifications else "AND COALESCE(m.is_notification, 0) = 0"
-            cursor.execute(f"""
-                SELECT m.role, m.content, m.timestamp, COALESCE(m.is_notification, 0) as is_notification
-                FROM branch_messages bm
-                JOIN messages m ON bm.message_id = m.id
-                WHERE bm.branch_id = ? {notif_clause}
-                ORDER BY m.timestamp ASC
-            """, (branch_db_id,))
-            session_data["messages"] = [
-                {"role": r, "content": c, "timestamp": t, "is_notification": notif}
-                for r, c, t, notif in cursor.fetchall()
-            ]
+            session_data["messages"] = fetch_transcript(cursor, branch_db_id, include_notifications)
 
         if verbose:
             session_data["files_modified"] = json.loads(files_json) if files_json else []

@@ -43,11 +43,12 @@ from memory_lib.db import (
     resolve_project_cwd,
     setup_logging,
 )
-from memory_lib.content import extract_text_content, is_notification_content, is_tool_result, sanitize_fts_term, parse_origin
+from memory_lib.content import sanitize_fts_term
 from memory_lib.parsing import (
     parse_jsonl_file, parse_all_with_uuids, extract_session_metadata,
     find_all_branches, compute_branch_metadata, aggregate_branch_content,
-    prune_stale_branches,
+    prune_stale_branches, synthesize_entries, attach_synthetic, insert_messages,
+    forked_from,
 )
 from memory_lib.formatting import get_project_key, normalize_cwd, normalize_project_key, parse_project_key, extract_project_name
 from memory_lib.summarizer import SUMMARY_VERSION, compute_context_summary
@@ -173,16 +174,17 @@ def import_session(
         log_import(0)
         return -1, 0
 
-    # Parse user/assistant messages
-    messages = list(parse_jsonl_file(filepath))
-    if not messages:
-        log_import(0)
-        return -1, 0
-
     # Extract session UUID from filename
     session_uuid = filepath.stem
     if session_uuid.startswith("agent-"):
         session_uuid = session_uuid[6:]
+
+    # Parse user/assistant messages, plus content stored in other shapes
+    messages = list(parse_jsonl_file(filepath)) + synthesize_entries(filepath, session_uuid)
+    if not messages:
+        log_import(0)
+        return -1, 0
+    attach_synthetic(branches, [m for m in messages if m.get("anchorUuid")])
 
     # Extract session-level metadata
     meta = extract_session_metadata(all_entries)
@@ -198,55 +200,16 @@ def import_session(
     cursor.execute("SELECT id FROM sessions WHERE uuid = ?", (session_uuid,))
     session_id = cursor.fetchone()[0]
 
+    parent = forked_from(all_entries, session_uuid)
+    if parent:
+        cursor.execute("UPDATE sessions SET forked_from = ? WHERE id = ?", (parent, session_id))
+
     # Step 2: Append-only message insert (never delete — JSONL source expires after 30 days)
     # Build set of UUIDs claimed by any branch to filter noise
     valid_branch_uuids = set()
     for branch in branches:
         valid_branch_uuids.update(branch["uuids"])
-
-    new_messages = 0
-    for entry in messages:
-        entry_type = entry.get("type")
-        if entry_type not in ("user", "assistant"):
-            continue
-
-        message = entry.get("message", {})
-        content = message.get("content", "")
-
-        if entry_type == "user" and is_tool_result(content):
-            continue
-
-        uuid = entry.get("uuid")
-        if not uuid or uuid not in valid_branch_uuids:
-            continue
-
-        notification = 1 if (entry_type == "user" and is_notification_content(content)) else 0
-
-        text, has_tool_use, has_thinking, tool_summary = extract_text_content(content)
-        if not text:
-            continue
-
-        origin = parse_origin(entry)
-
-        cursor.execute("""
-            INSERT INTO messages (session_id, uuid, parent_uuid, timestamp, role, content, tool_summary, has_tool_use, has_thinking, is_notification, origin)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(session_id, uuid) DO NOTHING
-        """, (
-            session_id,
-            uuid,
-            entry.get("parentUuid"),
-            entry.get("timestamp"),
-            entry_type,
-            text,
-            tool_summary,
-            has_tool_use,
-            has_thinking,
-            notification,
-            origin,
-        ))
-        if cursor.rowcount > 0:
-            new_messages += 1
+    insert_messages(cursor, session_id, messages, valid_branch_uuids)
 
     # Check total message count (pre-existing + new) — not just new inserts
     cursor.execute("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,))

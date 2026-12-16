@@ -167,10 +167,11 @@ def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
                 if not isinstance(content, list):
                     continue
                 kinds = [b.get("type") for b in content if isinstance(b, dict)]
-                if is_turn:
+                # Nor is an entry that returns a tool result, whatever rides along.
+                if is_turn and "tool_result" not in kinds:
                     typed_turn([b.get("text", "").strip() for b in content
                                 if isinstance(b, dict) and b.get("type") == "text"],
-                               wordless="tool_result" not in kinds and any(k != "text" for k in kinds))
+                               wordless=any(k != "text" for k in kinds))
                 for block in content:
                     if not isinstance(block, dict):
                         continue

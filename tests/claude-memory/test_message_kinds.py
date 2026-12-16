@@ -224,13 +224,16 @@ class TestSyncStoresEveryKind:
         sync_session(conn, path, path.parent)
         assert self._typed(conn, "continue") == ["t1", "t5"]
 
-    @pytest.mark.parametrize("shape", ["meta_image", "meta_text", "tool_result_with_image"])
+    @pytest.mark.parametrize("shape", ["meta_image", "meta_text", "tool_result_with_image",
+                                       "tool_result_with_text"])
     def test_entry_that_is_not_a_turn_does_not_end_the_wait(self, conn, tmp_path, shape):
         image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}}
         between = {
             "meta_image": [image],
             "meta_text": "Base directory for this skill: /tmp/skill",
             "tool_result_with_image": [{"type": "tool_result", "tool_use_id": "tu_x", "content": "ok"}, image],
+            "tool_result_with_text": [{"type": "tool_result", "tool_use_id": "tu_x", "content": "ok"},
+                                      {"type": "text", "text": "note from a hook"}],
         }[shape]
         entries = self._chain(("user", "start"), ("queued", "fix it"), ("assistant", "Working."),
                               ("user", between), ("assistant", "Seen."), ("user", "fix it"))

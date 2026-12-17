@@ -230,6 +230,18 @@ class TestWindows:
         out = _run(RECENT, path, "--around", f"m{ids[20]}", "--budget", "175").stdout
         assert "# Messages 21-21 of 40" in out and len(out) < 2000
 
+    def test_compaction_pointer_counts_at_its_printed_size(self, db):
+        conn, path = db
+        _, _, ids = _session(conn, 0, ["ask", "S" * 50_000, "bye"])
+        conn.execute("UPDATE messages SET kind = 'compact_summary', is_notification = 1 WHERE id = ?",
+                     (ids[1],))
+        conn.commit()
+        out = _run(RECENT, path, "--around", f"m{ids[1]}").stdout
+        assert "ask" in out and "bye" in out and "compacted here" in out
+        assert "clipped" not in out and "SSSS" not in out
+        digest = json.loads(_run(RECENT, path, "--summary", "--json").stdout)
+        assert digest["sessions"][0]["size"]["tokens"] < 20
+
     def test_unknown_or_malformed_id_fails_cleanly(self, db):
         _conn, path = db
         assert _run(RECENT, path, "--around", "m999").returncode == 1
@@ -264,6 +276,24 @@ def test_timeline_cut_never_splits_sessions_that_start_together(db):
     conn.commit()
     seen: list[str] = []
     proc = _run(RECENT, path, "--timeline")
+    for _ in range(10):
+        seen.extend(re.findall(r"([0-9a-f]{8})-0000-4000", proc.stdout))
+        nxt = _printed_commands(proc.stdout)
+        if not nxt:
+            break
+        proc = _follow(nxt[0])
+    assert len(seen) == 700 and len(set(seen)) == 700
+
+
+@pytest.mark.parametrize("order", ["desc", "asc"])
+def test_timeline_pages_reach_undated_sessions_or_print_them_all(db, order):
+    conn, path = db
+    for n in range(700):
+        _session(conn, n, ["hi"])
+    conn.execute("UPDATE branches SET started_at = NULL WHERE id > 100")
+    conn.commit()
+    seen: list[str] = []
+    proc = _run(RECENT, path, "--timeline", "--sort-order", order)
     for _ in range(10):
         seen.extend(re.findall(r"([0-9a-f]{8})-0000-4000", proc.stdout))
         nxt = _printed_commands(proc.stdout)
@@ -321,6 +351,10 @@ class TestSearchPassages:
         _session(memory_db, 0, ["zebra " + "A" * 50_000])
         (found,) = search_sessions(memory_db, "zebra", "fts5", 5, None, False, False, excerpts=True)
         assert len(found["excerpts"][0]["text"]) < 1000
+
+    def test_passage_cut_closes_an_open_highlight(self):
+        cut = search_conversations._cut_passage("x" * 795 + " **zebra** tail")
+        assert cut.count("**") % 2 == 0 and cut.endswith("…")
 
     def _two_dated(self, conn):
         _, old, old_ids = _session(conn, 1, ["zebra old"], day=1)

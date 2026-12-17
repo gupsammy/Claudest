@@ -242,11 +242,12 @@ def get_timeline(
         WHERE 1=1
     """
     params: list = []
+    # An undated session sorts and compares as the earliest, so paging reaches it.
     if before:
-        sql += " AND b.started_at < ?"
+        sql += " AND COALESCE(b.started_at, '') < ?"
         params.append(before)
     if after:
-        sql += " AND b.started_at > ?"
+        sql += " AND COALESCE(b.started_at, '') > ?"
         params.append(after)
     if scope and scope.values:
         placeholders = ",".join("?" * len(scope.values))
@@ -351,6 +352,10 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace)
         tied -= 1
     if rows[tied - 1]["started_at"] != rows[keep]["started_at"]:
         keep = tied
+    # No timestamp to continue from (the cut falls among undated sessions):
+    # print every row rather than a command that cannot reach the rest.
+    if not rows[keep - 1]["started_at"]:
+        return None
     left = len(rows) - keep
     del rows[keep:]
     return {"left": left, "command": next_window(rows[-1]["started_at"])}

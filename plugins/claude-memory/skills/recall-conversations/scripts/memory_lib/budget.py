@@ -106,9 +106,17 @@ def _visible(include_notifications: bool) -> str:
     return "1=1" if include_notifications else transcript_sql()
 
 
+def _size_sql(include_notifications: bool) -> str:
+    """A row's size as it prints: a hidden compaction summary shows as a pointer."""
+    if include_notifications:
+        return "LENGTH(m.content)"
+    return (f"CASE WHEN m.kind = 'compact_summary' THEN {len(COMPACTION_POINTER)} "
+            "ELSE LENGTH(m.content) END")
+
+
 def transcript_tokens(cursor: sqlite3.Cursor, branch_id: int, include_notifications: bool) -> int:
     chars = cursor.execute(f"""
-        SELECT COALESCE(SUM(LENGTH(m.content)), 0)
+        SELECT COALESCE(SUM({_size_sql(include_notifications)}), 0)
         FROM branch_messages bm JOIN messages m ON bm.message_id = m.id
         WHERE bm.branch_id = ? AND {_visible(include_notifications)}
     """, (branch_id,)).fetchone()[0]
@@ -139,7 +147,7 @@ def to_digest(
     summary = _SUMMARY_FOOTER_RE.sub("", summary or "").strip()
 
     count, chars, first_id = cursor.execute(f"""
-        SELECT COUNT(*), COALESCE(SUM(LENGTH(m.content)), 0), MIN(m.id)
+        SELECT COUNT(*), COALESCE(SUM({_size_sql(include_notifications)}), 0), MIN(m.id)
         FROM branch_messages bm JOIN messages m ON bm.message_id = m.id
         WHERE bm.branch_id = ? AND {_visible(include_notifications)}
     """, (branch_id,)).fetchone()
@@ -255,7 +263,7 @@ def window_around(
         return None
     branch_id, uuid = row
     order = cursor.execute(f"""
-        SELECT m.id, LENGTH(m.content)
+        SELECT m.id, {_size_sql(include_notifications)}
         FROM branch_messages bm JOIN messages m ON bm.message_id = m.id
         WHERE bm.branch_id = ? AND ({_visible(include_notifications)} OR m.id = ?)
         ORDER BY m.timestamp ASC, m.id ASC

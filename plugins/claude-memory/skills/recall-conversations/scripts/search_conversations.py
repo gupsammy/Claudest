@@ -138,9 +138,16 @@ def fetch_excerpts(
                 for role, ts, content, kind, mid in cursor.fetchall()]
 
     rows.sort(key=lambda r: r[1] or "")
-    return [{"id": mid, "role": role, "timestamp": ts, "kind": kind,
-             "text": text if len(text) <= PASSAGE_MAX_CHARS else text[:PASSAGE_MAX_CHARS] + "…"}
+    return [{"id": mid, "role": role, "timestamp": ts, "kind": kind, "text": _cut_passage(text)}
             for role, ts, text, kind, mid in rows]
+
+
+def _cut_passage(text: str) -> str:
+    """Cut an oversized passage, closing a highlight the cut left open."""
+    if len(text) <= PASSAGE_MAX_CHARS:
+        return text
+    cut = text[:PASSAGE_MAX_CHARS].rstrip("*")
+    return cut + ("**" if cut.count("**") % 2 else "") + "…"
 
 
 def _like_window(content: str, terms: list[str]) -> str:

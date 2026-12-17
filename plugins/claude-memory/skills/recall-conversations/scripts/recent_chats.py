@@ -519,7 +519,7 @@ def main():
                     "more": more,
                     "scope": {"projects": scope.values if scope else None,
                               "auto_detected": auto_detected},
-                }, indent=2)
+                }, indent=2, ensure_ascii=False)
 
             more = fit_timeline(rows, budget, args, render)
         except Exception as e:

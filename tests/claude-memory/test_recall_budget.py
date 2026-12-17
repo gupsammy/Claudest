@@ -226,6 +226,19 @@ class TestWindows:
         assert BUDGET_CHARS * 0.8 <= len(proc.stdout) <= BUDGET_CHARS
         assert "is clipped" not in proc.stdout
 
+    @pytest.mark.parametrize("fmt", [(), ("--json",)])
+    def test_a_non_ascii_anchor_prints_whole_with_neighbours(self, db, fmt):
+        """JSON must not escape non-ASCII text: escapes cost six characters each."""
+        conn, path = db
+        bodies = _bodies("s0", 40, 20)
+        bodies[20] = "中" * 5000
+        _, _, ids = _session(conn, 0, bodies)
+        proc = _run(RECENT, path, "--around", f"m{ids[20]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert "中" * 5000 in proc.stdout and "is clipped" not in proc.stdout
+        assert len(re.findall(r"s0-\d{3}", proc.stdout)) == 39
+        assert len(proc.stdout) <= BUDGET_CHARS
+
     @pytest.mark.parametrize("flag,label,start", [("--from", "Later", 0), ("--until", "Earlier", -1)])
     def test_windows_chain_without_gap_or_overlap(self, db, flag, label, start):
         conn, path = db

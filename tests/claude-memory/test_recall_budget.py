@@ -242,6 +242,21 @@ class TestWindows:
         digest = json.loads(_run(RECENT, path, "--summary", "--json").stdout)
         assert digest["sessions"][0]["size"]["tokens"] < 20
 
+    def test_a_chosen_budget_is_carried_into_the_printed_commands(self, db):
+        conn, path = db
+        _, _, ids = _session(conn, 0, ["ask", "HEAD " + "y" * 30_000 + " TAIL"] + _bodies("s0", 30, 1000))
+        page = _run(RECENT, path, "--from", f"m{ids[2]}", "--budget", "2000").stdout
+        later = next(c for c in _printed_commands(page) if "--from" in c)
+        assert later[later.index("--budget") + 1] == "2000"
+        assert len(_follow(later).stdout) <= 2000 * CHARS_PER_TOKEN
+        # Commands that set their own size keep it: one flag, and they still run.
+        clipped = _run(RECENT, path, "--around", f"m{ids[1]}", "--budget", "2000").stdout
+        whole = next(c for c in _printed_commands(clipped) if "clipped" not in c and "--around" in c)
+        assert whole.count("--budget") == 1 and "TAIL" in _follow(whole).stdout
+        digest = _run(RECENT, path, "--budget", "2000").stdout
+        full = next(c for c in _printed_commands(digest) if "--full" in c)
+        assert "--budget" not in full and "TAIL" in _follow(full).stdout
+
     def test_unknown_or_malformed_id_fails_cleanly(self, db):
         _conn, path = db
         assert _run(RECENT, path, "--around", "m999").returncode == 1
@@ -265,6 +280,23 @@ class TestTimelineBudget:
                 break
             assert "--all-projects" in nxt[0]
             proc = _follow(nxt[0])
+        assert len(seen) == 700 and len(set(seen)) == 700
+
+    def test_json_windows_fit_the_budget_and_reach_every_session(self, db):
+        conn, path = db
+        for n in range(700):
+            _session(conn, n, ["hi"], summary=f"**Topic:** topic {n}", day=1 + n % 28)
+        seen: list[str] = []
+        proc = _run(RECENT, path, "--timeline", "--json")
+        for _ in range(30):
+            assert proc.returncode == 0, proc.stderr
+            assert len(proc.stdout) <= BUDGET_CHARS
+            out = json.loads(proc.stdout)
+            seen.extend(r["uuid"] for r in out["timeline"])
+            if not out["more"]:
+                break
+            assert out["more"]["full"] is False
+            proc = _follow(shlex.split(out["more"]["command"]), "--json")
         assert len(seen) == 700 and len(set(seen)) == 700
 
 
@@ -304,6 +336,10 @@ def test_timeline_pages_reach_undated_sessions_or_print_them_all(db, order):
         proc = _follow(nxt[0])
     assert "--full" in proc.args
     assert len(seen) == 700
+    conn.execute("UPDATE branches SET started_at = NULL")
+    conn.commit()
+    undated = json.loads(_run(RECENT, path, "--timeline", "--sort-order", order, "--json").stdout)
+    assert undated["more"]["full"] is True and "--full" in undated["more"]["command"]
 
 
 class TestSearchPassages:

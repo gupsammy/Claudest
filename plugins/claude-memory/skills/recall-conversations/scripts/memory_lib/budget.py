@@ -38,6 +38,7 @@ CLIPPED = "[… clipped]"
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 # Flags every printed command repeats (set by budget_chars).
 _carry: list[str] = []
+_carry_budget: list[str] = []
 _MESSAGE_ID_RE = re.compile(r"^m?(\d+)$")
 # The summarizer ends each summary with a nudge written for session-start context.
 _SUMMARY_FOOTER_RE = re.compile(r"\n*\[[^\n]*proactively use /recall-conversations[^\n]*\]\s*$")
@@ -56,9 +57,12 @@ def add_budget_args(parser: argparse.ArgumentParser) -> None:
 def budget_chars(args: argparse.Namespace) -> Optional[int]:
     """The budget in characters, or None when there is none.
 
-    Also notes a non-default --db, so the printed commands read the same database.
+    Also notes a non-default --db and --budget, so the printed commands read the
+    same database at the same size.
     """
     _carry[:] = ["--db", shlex.quote(str(args.db))] if Path(args.db) != DEFAULT_DB_PATH else []
+    _carry_budget[:] = (["--budget", str(args.budget)]
+                        if not args.full and 0 < args.budget != DEFAULT_BUDGET_TOKENS else [])
     if args.full or args.budget <= 0:
         return None
     return args.budget * CHARS_PER_TOKEN
@@ -70,7 +74,9 @@ def tokens(chars: int) -> int:
 
 def zoom(script: str, *parts: str) -> str:
     """A command line that runs as pasted."""
-    return " ".join(["python3", shlex.quote(str(_SCRIPTS_DIR / script)), *parts, *_carry])
+    # A command that sets its own size keeps it.
+    size = [] if "--budget" in parts or "--full" in parts else _carry_budget
+    return " ".join(["python3", shlex.quote(str(_SCRIPTS_DIR / script)), *parts, *size, *_carry])
 
 
 def parse_message_id(raw: str) -> Optional[int]:

@@ -308,15 +308,26 @@ def format_timeline_markdown(rows: list[dict], more: dict | None = None) -> str:
     lines = [f"# Session Timeline ({len(rows)} sessions)\n"]
     lines.extend(_timeline_row(r) for r in rows)
     if more:
-        what = "Every session, these included" if "--full" in more["command"].split() else "Next"
+        what = "Every session, these included" if more["full"] else "Next"
         lines.append(f"\n{more['left']} more sessions. {what}: `{more['command']}`")
     return "\n".join(lines)
 
 
-def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace) -> dict | None:
+def fit_timeline(
+    rows: list[dict], budget: int | None, args: argparse.Namespace, fmt: str = "markdown",
+) -> dict | None:
     """Shrink the timeline in place to the budget: titles go first, then the
-    rows that do not fit. Returns {left, command} for the rows cut, else None."""
-    if budget is None or len(format_timeline_markdown(rows)) <= budget:
+    rows that do not fit. Returns {left, command, full} for the rows cut, else None.
+
+    Rows are sized as `fmt` prints them: a JSON row is several times a markdown one.
+    """
+    def row_size(r: dict) -> int:
+        if fmt == "json":
+            text = json.dumps(r, indent=2)
+            return len(text) + 4 * (text.count("\n") + 1) + 2  # nesting indent and separator
+        return len(_timeline_row(r)) + 1
+
+    if budget is None or 200 + sum(row_size(r) for r in rows) <= budget:
         return None
     for r in rows:
         r["title"] = ""
@@ -344,7 +355,7 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace)
     # Heading and continuation line, measured with a stand-in timestamp.
     used, keep = 100 + len(next_window(rows[0]["started_at"] or "")), 0
     for r in rows:
-        used += len(_timeline_row(r)) + 1
+        used += row_size(r)
         if used > budget and keep:
             break
         keep += 1
@@ -361,7 +372,8 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace)
     del rows[keep:]
     # With no timestamp to continue from (the cut falls among undated sessions)
     # the command is this same timeline in full.
-    return {"left": left, "command": next_window(rows[-1]["started_at"])}
+    last = rows[-1]["started_at"]
+    return {"left": left, "command": next_window(last), "full": not last}
 
 
 def get_window(
@@ -470,7 +482,7 @@ def main():
         try:
             scope, auto_detected = resolve_scope(args, conn, fmt)
             rows = get_timeline(conn, args.sort_order, args.before, args.after, scope)
-            more = fit_timeline(rows, budget, args)
+            more = fit_timeline(rows, budget, args, fmt)
         except Exception as e:
             emit_error("query_failed", str(e), None, fmt)
             sys.exit(1)

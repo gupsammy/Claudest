@@ -1,4 +1,4 @@
-# claude-memory ![v0.8.155](https://img.shields.io/badge/v0.8.155-blue?style=flat-square)
+# claude-memory ![v0.8.156](https://img.shields.io/badge/v0.8.156-blue?style=flat-square)
 
 Searchable conversation memory for Claude Code. Auto-syncs sessions to a SQLite database with full-text search, injects previous session context on startup, and provides on-demand recall of past conversations.
 

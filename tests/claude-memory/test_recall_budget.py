@@ -508,13 +508,16 @@ def test_default_budget_stays_inline_in_claude_code():
     assert BUDGET_CHARS * 1.1 <= 30000
 
 
+@pytest.mark.parametrize("odd", ["\u4e2d\u6587", "\U0001f600", "\x81"])
 @pytest.mark.parametrize("script,args", [
     (RECENT, ("--around",)), (RECENT, ("--json", "--around")), (SEARCH, ("--json", "--query", "caf")),
 ])
-def test_text_the_console_cannot_encode_is_escaped_not_fatal(db, script, args):
-    """A stdout in a legacy codepage (piped Python on Windows) must not crash recall."""
+def test_text_the_console_cannot_encode_is_escaped_not_fatal(db, script, args, odd):
+    """A stdout in a legacy codepage (piped Python on Windows) must not crash recall,
+    and what it prints for --json must still parse back to the text."""
     conn, path = db
-    _, _, ids = _session(conn, 0, ["caf \u4e2d\u6587 question", "caf answer"])
+    body = f"caf {odd} question"
+    _, _, ids = _session(conn, 0, [body, "caf answer"])
     conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
     conn.commit()
     tail = (f"m{ids[0]}",) if args[-1] == "--around" else ()
@@ -523,4 +526,8 @@ def test_text_the_console_cannot_encode_is_escaped_not_fatal(db, script, args):
         capture_output=True, cwd=script.parent, env={**os.environ, "PYTHONIOENCODING": "cp1252"},
     )
     assert proc.returncode == 0, proc.stderr
-    assert b"\\u4e2d\\u6587" in proc.stdout
+    out = proc.stdout.decode("cp1252")
+    if "--json" in args:
+        assert body in json.dumps(json.loads(out), ensure_ascii=False)
+    else:
+        assert "caf \\u" in out

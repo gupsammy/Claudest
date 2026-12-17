@@ -195,6 +195,22 @@ class TestWindows:
         assert len(proc.stdout) <= BUDGET_CHARS
         assert len(re.findall(r"s0-\d{3}", proc.stdout)) >= 100  # still a real window
 
+    @pytest.mark.parametrize("fmt,anchor,count,size", [
+        ((), 18000, 3000, 1), (("--json",), 15000, 400, 20), (("--json",), 6000, 400, 20),
+    ])
+    def test_short_neighbours_never_clip_an_anchor_that_fits(self, db, fmt, anchor, count, size):
+        """Neighbours are dropped to fit the page; the anchor stays whole and keeps company."""
+        conn, path = db
+        bodies = _bodies("s0", count, size)
+        bodies[count // 2] = "ANCHOR " + "y" * anchor
+        _, _, ids = _session(conn, 0, bodies)
+        proc = _run(RECENT, path, "--around", f"m{ids[count // 2]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert len(proc.stdout) <= BUDGET_CHARS
+        assert "y" * anchor in proc.stdout and "is clipped" not in proc.stdout
+        assert len(re.findall(r"s0-\d{3}", proc.stdout)) >= 10
+        assert len(proc.stdout) >= BUDGET_CHARS * 0.8  # the shrink does not overshoot
+
     @pytest.mark.parametrize("flag,label,start", [("--from", "Later", 0), ("--until", "Earlier", -1)])
     def test_windows_chain_without_gap_or_overlap(self, db, flag, label, start):
         conn, path = db

@@ -250,9 +250,12 @@ def neighbours(
 
 def window_around(
     cursor: sqlite3.Cursor, message_id: int, budget: Optional[int], include_notifications: bool,
-    grow: str = "both",
+    grow: str = "both", per_message: int = 0,
 ) -> Optional[dict]:
     """The messages around one message, as many as the budget holds.
+
+    per_message is what the page prints for each message beyond its body
+    (header, JSON keys); the caller measures it and it counts against the budget.
 
     grow: "both" spreads to either side, "forward" starts at the message,
     "back" ends at it, so successive windows meet without overlap.
@@ -279,7 +282,7 @@ def window_around(
         ORDER BY m.timestamp ASC, m.id ASC
     """, (branch_id, message_id)).fetchall()
     ids = [r[0] for r in order]
-    sizes = [r[1] or 0 for r in order]
+    sizes = [(r[1] or 0) + per_message for r in order]
     at = ids.index(message_id)
 
     # Grow outwards from the anchor, one message a side in turn, while it fits.
@@ -309,7 +312,7 @@ def window_around(
     clipped = None
     if budget is not None and sizes[at] > budget:
         anchor = next(m for m in messages if m["id"] == message_id)
-        anchor["content"] = clip(anchor["content"], budget)
+        anchor["content"] = clip(anchor["content"], max(budget - per_message, 1))
         clipped = tokens(sizes[at]) + 1000  # the message plus header and commands
     return {
         "clipped": clipped,

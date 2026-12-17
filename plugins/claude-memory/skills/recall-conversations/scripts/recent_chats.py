@@ -16,6 +16,7 @@ import re
 import shlex
 import sqlite3
 import sys
+from typing import Callable
 
 from memory_lib.cli_common import (
     ScopeFilter,
@@ -380,36 +381,36 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace,
 
 def get_window(
     conn: sqlite3.Connection, message_id: int, budget: int | None,
-    include_notifications: bool, grow: str, render,
+    include_notifications: bool, grow: str, render: Callable[[dict, str], str],
 ) -> tuple[dict, str] | None:
     """One session holding the messages around message_id, plus a heading.
 
-    render(session, heading) is the page as printed. Message bodies are what
-    the window counts, so the page is measured and the window shrunk in
-    proportion until the page fits.
+    render(session, heading) is the page as printed. Each message prints more
+    than its body (a header, JSON keys), so that cost is measured on the page
+    and charged per message until the page fits. Charging it per message drops
+    neighbours first; the anchor is clipped only when it cannot fit alone.
     """
     # Leave room for the header and up to three zoom lines, measured on the longest.
-    room = None if budget is None else budget - 250 - 3 * len(
-        zoom("recent_chats.py", "--around", f"m{message_id}", "--budget", "9999999"))
+    room = None if budget is None else max(budget - 250 - 3 * len(
+        zoom("recent_chats.py", "--around", f"m{message_id}", "--budget", "9999999")), 1)
+    per_message = 0
     for _ in range(12):
-        found = _window_page(conn, message_id, None if room is None else max(room, 1),
-                             include_notifications, grow)
+        found = _window_page(conn, message_id, room, include_notifications, grow, per_message)
         if not found or budget is None:
             return found
-        page = len(render(*found)) + 1
-        if page <= budget or room <= 1:
+        over = len(render(*found)) + 1 - budget
+        if over <= 0 or per_message >= room:
             return found
-        # Headers and JSON keys grow with the message count, so scale the room down.
-        room = min(room - 1, room * budget // page)
+        per_message += -(-over // len(found[0]["messages"]))
     return found
 
 
 def _window_page(
     conn: sqlite3.Connection, message_id: int, room: int | None,
-    include_notifications: bool, grow: str,
+    include_notifications: bool, grow: str, per_message: int,
 ) -> tuple[dict, str] | None:
     cursor = conn.cursor()
-    window = window_around(cursor, message_id, room, include_notifications, grow)
+    window = window_around(cursor, message_id, room, include_notifications, grow, per_message)
     if not window:
         return None
     project, started_at, ended_at, git_branch = cursor.execute("""

@@ -314,6 +314,19 @@ class TestTimelineBudget:
         assert BUDGET_CHARS - 600 < len(out) <= BUDGET_CHARS  # full, never over
 
 
+@pytest.mark.parametrize("sessions", [0, 1])
+@pytest.mark.parametrize("fmt", [[], ["--json"]])
+def test_timeline_too_short_to_cut_prints_at_a_tiny_budget(db, sessions, fmt):
+    conn, path = db
+    conn.execute("INSERT INTO projects (path, key, name) VALUES ('/p', '-p', 'p')")
+    conn.commit()
+    for n in range(sessions):
+        _session(conn, n, ["hi"])
+    proc = _run(RECENT, path, "--timeline", "--budget", "1", *fmt)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.count("-0000-4000") == sessions
+
+
 def test_timeline_cut_never_splits_sessions_that_start_together(db):
     conn, path = db
     for n in range(700):

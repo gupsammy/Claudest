@@ -327,7 +327,8 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace,
         return None
     for r in rows:
         r["title"] = ""
-    if fits(rows, None):
+    # Below two rows there is nothing to cut.
+    if len(rows) < 2 or fits(rows, None):
         return None
 
     def next_window(last: str | None) -> str:

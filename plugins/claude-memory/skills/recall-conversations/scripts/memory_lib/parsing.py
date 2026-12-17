@@ -7,14 +7,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid as uuidlib
 from pathlib import Path
 from typing import Generator
 
 from memory_lib.content import (
+    classify_entry,
+    classify_user_text,
     extract_commits,
     extract_files_modified,
-    is_notification_content,
+    extract_text_content,
     is_tool_result,
+    parse_origin,
+    searchable_sql,
 )
 
 
@@ -51,6 +56,181 @@ def parse_all_with_uuids(filepath: Path) -> Generator[dict, None, None]:
                     yield obj
             except json.JSONDecodeError:
                 pass
+
+
+_AGENT_TOOLS = ("Agent", "Task")
+# A foreground result that only points at a report delivered another way.
+_REPORT_POINTERS = ("Async agent launched", "This agent's report was delivered")
+
+
+def _block_text(content) -> str:
+    """Text of a tool_result's content: a string or a list of text blocks."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "\n".join(
+            b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+        ).strip()
+    return ""
+
+
+def _synthetic(session_uuid: str, tag: str, key: str, anchor: dict, role: str, kind: str, text: str) -> dict:
+    return {
+        "uuid": str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, f"claude:{session_uuid}:{tag}:{key}")),
+        "parentUuid": anchor.get("uuid"),
+        "anchorUuid": anchor.get("uuid"),
+        "type": role,
+        "timestamp": anchor.get("timestamp"),
+        "message": {"role": role, "content": [{"type": "text", "text": text}]},
+        "memoryKind": kind,
+    }
+
+
+def synthesize_entries(filepath: Path, session_uuid: str) -> list[dict]:
+    """Message-shaped entries for session content the harness stores in other shapes.
+
+    Mid-turn messages (queued_command attachments), delegation briefs and
+    foreground reports (Agent/Task tool calls) and AskUserQuestion answers.
+    Each carries memoryKind and anchorUuid, the transcript entry it came from;
+    attach_synthetic puts it on every branch that holds the anchor.
+    """
+    out: list[dict] = []
+    queued: list[dict] = []
+    pending: list[dict] = []  # queued prompts no typed turn has followed yet
+    delivered: set[str] = set()
+
+    def typed_turn(texts: list[str], wordless: bool = False) -> None:
+        # A queued prompt that is not absorbed mid-turn is delivered as the
+        # next typed turn, so that turn is its only possible copy. Any other
+        # typed turn, one with no text (an image) included, means the prompts
+        # still pending were absorbed. One user entry is one turn, whatever
+        # context blocks ride along with it.
+        # Known limit: a mid-turn prompt typed again as the very next turn
+        # reads as delivered and is hidden; the transcript cannot tell them apart.
+        typed = [t for t in texts if not classify_user_text(t)[1]]
+        if wordless and not typed:
+            pending.clear()
+            return
+        matched = False
+        for text in typed:
+            for obj in reversed(pending):
+                if _block_text(obj["attachment"]["prompt"]) == text:
+                    pending.remove(obj)
+                    delivered.add(obj["uuid"])
+                    matched = True
+                    break
+        if typed and not matched:
+            pending.clear()
+    tool_names: dict[str, str] = {}
+
+    with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"queued_command"' not in line and '"tool_' not in line and '"user"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            entry_type = obj.get("type")
+            if not obj.get("uuid"):
+                continue
+
+            if entry_type == "attachment":
+                att = obj.get("attachment") or {}
+                if att.get("type") == "queued_command" and att.get("prompt"):
+                    queued.append(obj)
+                    pending.append(obj)
+                continue
+
+            content = (obj.get("message") or {}).get("content")
+            if entry_type == "assistant" and isinstance(content, list):
+                for block in content:
+                    if not (isinstance(block, dict) and block.get("type") == "tool_use"):
+                        continue
+                    tool_names[block.get("id", "")] = block.get("name", "")
+                    if block.get("name") in _AGENT_TOOLS:
+                        inp = block.get("input") or {}
+                        head = " ".join(
+                            p for p in (f"[{inp.get('subagent_type')}]" if inp.get("subagent_type") else "",
+                                        inp.get("description") or "") if p)
+                        text = "\n\n".join(p for p in (head, inp.get("prompt") or "") if p)
+                        if text:
+                            out.append(_synthetic(session_uuid, "brief", block.get("id", ""),
+                                                  obj, "assistant", "agent_brief", text))
+            elif entry_type == "user":
+                # parse_jsonl_file never stores a meta entry, so it is no turn.
+                is_turn = not (obj.get("isMeta") and not obj.get("origin"))
+                if isinstance(content, str):
+                    if is_turn:
+                        typed_turn([content.strip()])
+                    continue
+                if not isinstance(content, list):
+                    continue
+                kinds = [b.get("type") for b in content if isinstance(b, dict)]
+                # Nor is an entry that returns a tool result, whatever rides along.
+                if is_turn and "tool_result" not in kinds:
+                    typed_turn([b.get("text", "").strip() for b in content
+                                if isinstance(b, dict) and b.get("type") == "text"],
+                               wordless=any(k != "text" for k in kinds))
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") != "tool_result" or block.get("is_error"):
+                        continue
+                    name = tool_names.get(block.get("tool_use_id", ""))
+                    text = _block_text(block.get("content"))
+                    if not text:
+                        continue
+                    if name in _AGENT_TOOLS and not text.startswith(_REPORT_POINTERS):
+                        out.append(_synthetic(session_uuid, "report", block["tool_use_id"],
+                                              obj, "user", "agent_report", text))
+                    elif name == "AskUserQuestion":
+                        out.append(_synthetic(session_uuid, "answer", block["tool_use_id"],
+                                              obj, "user", "answer", text))
+
+    for obj in queued:
+        att = obj["attachment"]
+        prompt = att["prompt"]
+        if obj["uuid"] in delivered:
+            # Stored hidden, not skipped: a sync that ran before the delivery
+            # stored this prompt as a typed turn, and only a row can correct it.
+            kind = "harness"
+        elif att.get("humanTurn") or (att.get("origin") or {}).get("kind") == "human":
+            kind = "typed"
+        else:
+            kind = classify_user_text(prompt)[0]
+            if kind in ("typed", "scheduled"):
+                kind = "harness"
+        out.append({
+            "uuid": obj["uuid"],
+            "parentUuid": obj.get("parentUuid"),
+            "anchorUuid": obj["uuid"],
+            "type": "user",
+            "timestamp": obj.get("timestamp"),
+            "message": {"role": "user", "content": prompt},
+            "memoryKind": kind,
+        })
+    return out
+
+
+def attach_synthetic(branches: list[dict], extras: list[dict]) -> None:
+    """Put each synthesized entry on every branch that holds its anchor."""
+    for branch in branches:
+        uuids = branch["uuids"]
+        uuids.update(e["uuid"] for e in extras if e["anchorUuid"] in uuids)
+
+
+def forked_from(all_entries: list[dict], session_uuid: str) -> str | None:
+    """Parent session of a forked or resumed transcript: the sessionId its copied entries carry."""
+    counts: dict[str, int] = {}
+    for entry in all_entries:
+        # A subagent transcript carries its parent's sessionId; it is not a fork.
+        if entry.get("isSidechain"):
+            continue
+        sid = entry.get("sessionId")
+        if sid and sid != session_uuid:
+            counts[sid] = counts.get(sid, 0) + 1
+    return max(counts, key=lambda k: counts[k]) if counts else None
 
 
 def extract_session_metadata(entries: list[dict]) -> dict:
@@ -213,7 +393,7 @@ def compute_branch_metadata(entries: list[dict]) -> tuple[int, list[str], list[s
         if entry_type == "user" and is_tool_result(content):
             continue
 
-        if entry_type == "user" and is_notification_content(content):
+        if classify_entry(entry)[1]:
             continue
 
         if entry_type == "user":
@@ -246,13 +426,64 @@ def compute_branch_metadata(entries: list[dict]) -> tuple[int, list[str], list[s
     return exchange_count, unique_files, all_commits, tool_counts
 
 
+def insert_messages(cursor: sqlite3.Cursor, session_id: int, messages: list[dict], valid_uuids: set[str]) -> int:
+    """Store a session's entries that sit on a branch; returns the number added.
+
+    Rows are never rewritten or deleted, with one exception: kind and
+    is_notification follow the parser, so a classification fix reaches rows
+    stored before it.
+    """
+    cursor.execute(
+        "SELECT uuid, kind, COALESCE(is_notification, 0) FROM messages "
+        "WHERE session_id = ? AND uuid IS NOT NULL", (session_id,))
+    existing = {row[0]: (row[1], row[2]) for row in cursor.fetchall()}
+
+    new_count = 0
+    for entry in messages:
+        entry_type = entry.get("type")
+        if entry_type not in ("user", "assistant"):
+            continue
+        content = (entry.get("message") or {}).get("content", "")
+        if entry_type == "user" and is_tool_result(content):
+            continue
+        uuid = entry.get("uuid")
+        if not uuid or uuid not in valid_uuids:
+            continue
+
+        tags = classify_entry(entry)
+        if uuid in existing:
+            if existing[uuid] != tags:
+                cursor.execute(
+                    "UPDATE messages SET kind = ?, is_notification = ? WHERE session_id = ? AND uuid = ?",
+                    (*tags, session_id, uuid))
+                existing[uuid] = tags
+            continue
+
+        text, has_tool_use, has_thinking, tool_summary = extract_text_content(content)
+        if not text:
+            continue
+        cursor.execute("""
+            INSERT INTO messages (session_id, uuid, parent_uuid, timestamp, role, content, tool_summary,
+                                  has_tool_use, has_thinking, is_notification, origin, kind)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id, uuid) DO NOTHING
+        """, (
+            session_id, uuid, entry.get("parentUuid"), entry.get("timestamp"), entry_type, text,
+            tool_summary, has_tool_use, has_thinking, tags[1], parse_origin(entry), tags[0],
+        ))
+        if cursor.rowcount > 0:
+            new_count += 1
+            existing[uuid] = tags
+    return new_count
+
+
 def aggregate_branch_content(cursor: sqlite3.Cursor, branch_db_id: int) -> str:
-    """Concatenate all message content for a branch in timestamp order, excluding notifications."""
-    cursor.execute("""
+    """Concatenate a branch's search body (see searchable_sql) in timestamp order."""
+    cursor.execute(f"""
         SELECT m.content FROM branch_messages bm
         JOIN messages m ON bm.message_id = m.id
-        WHERE bm.branch_id = ? AND COALESCE(m.is_notification, 0) = 0
-        ORDER BY m.timestamp ASC
+        WHERE bm.branch_id = ? AND {searchable_sql()}
+        ORDER BY m.timestamp ASC, m.id ASC
     """, (branch_db_id,))
     return "\n".join(row[0] for row in cursor.fetchall())
 

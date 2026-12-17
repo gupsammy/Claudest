@@ -120,12 +120,15 @@ def is_teammate_message(content) -> bool:
 
 # User-role messages the harness writes on the person's behalf. Kept out of
 # exchanges, topics and summaries because the person did not type them.
-_HARNESS_PREFIXES = (
+_COMPACTION_PREFIXES = (
     "This session is being continued from a previous conversation",  # compaction summary
     "<artifact-content-authored-by-others/>",  # claude.ai summarized conversation
-    "<ci-monitor-event>",  # desktop PR monitor
-    "Another Claude session sent a message:",  # inter-session message
-    "<agent-message",
+)
+_SESSION_MESSAGE_PREFIXES = ("Another Claude session sent a message:", "<agent-message")
+_HARNESS_PREFIXES = (
+    _COMPACTION_PREFIXES
+    + ("<ci-monitor-event>",)  # desktop PR monitor
+    + _SESSION_MESSAGE_PREFIXES
 )
 
 
@@ -150,10 +153,80 @@ def is_bare_command(content) -> bool:
     return not (args and args.group(1).strip())
 
 
+# Message kinds (messages.kind). is_notification says "not a typed turn" and
+# drives exchange counts, summaries and embeddings; kind decides search and
+# display.
+TYPED_KINDS = ("typed", "scheduled", "assistant")
+# Not typed by the person, but worth recalling: these join the search body.
+SEARCHABLE_KINDS = ("answer", "agent_brief", "agent_report", "session_message", "shell")
+
+
+def searchable_sql(alias: str = "m") -> str:
+    """SQL predicate for rows that belong in a branch's search body."""
+    kinds = ",".join(f"'{k}'" for k in SEARCHABLE_KINDS)
+    return f"(COALESCE({alias}.is_notification, 0) = 0 OR {alias}.kind IN ({kinds}))"
+
+
+def transcript_sql(alias: str = "m") -> str:
+    """Rows of the default transcript: the search body plus compaction pointers."""
+    return f"({searchable_sql(alias)} OR {alias}.kind = 'compact_summary')"
+
+
+def classify_user_text(content) -> tuple[str, int]:
+    """(kind, is_notification) for a user-role message, from its text alone."""
+    text = _user_text(content)
+    if text.startswith("<task-notification>"):
+        return "agent_report", 1
+    if text.startswith("<teammate-message"):
+        return "teammate", 1
+    if text.startswith(_COMPACTION_PREFIXES):
+        return "compact_summary", 1
+    if text.startswith(_SESSION_MESSAGE_PREFIXES):
+        return "session_message", 1
+    if text.startswith(_HARNESS_PREFIXES):
+        return "harness", 1
+    if is_bare_command(content) or text.startswith("<local-command-caveat>"):
+        return "command", 1
+    if text.startswith("[Request interrupted"):
+        return "interrupt", 1
+    if text.startswith(("<bash-input>", "<bash-stdout>", "<bash-stderr>")):
+        return "shell", 1
+    if text.startswith("<scheduled-task"):
+        return "scheduled", 0
+    return "typed", 0
+
+
+def classify_entry(entry: dict) -> tuple[str, int]:
+    """(kind, is_notification) for a transcript or synthesized entry: the one
+    mapping both import paths store."""
+    preset = entry.get("memoryKind")
+    if preset:
+        return preset, int(preset not in TYPED_KINDS)
+    if entry.get("type") == "assistant":
+        return "assistant", 0
+    content = (entry.get("message") or {}).get("content")
+    if entry.get("isCompactSummary"):
+        return "compact_summary", 1
+    return classify_user_text(content)
+
+
+def classify_stored(role: str, content: str, is_notification: int) -> tuple[str, int]:
+    """Kind for a row stored before kinds existed, from its extracted text.
+
+    A stored bare command is just "/name", so a flagged row the text cannot
+    explain keeps its flag as a command or generic harness row.
+    """
+    if role == "assistant":
+        return "assistant", int(bool(is_notification))
+    kind, notification = classify_user_text(content or "")
+    if notification or not is_notification:
+        return kind, notification
+    return ("command" if (content or "").startswith("/") else "harness"), 1
+
+
 def is_notification_content(content) -> bool:
     """True for any user-role message the person did not type; stored as is_notification."""
-    return (is_task_notification(content) or is_teammate_message(content)
-            or is_harness_message(content) or is_bare_command(content))
+    return bool(classify_user_text(content)[1])
 
 
 def is_tool_result(content) -> bool:

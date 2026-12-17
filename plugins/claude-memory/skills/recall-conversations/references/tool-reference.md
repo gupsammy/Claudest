@@ -24,7 +24,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.p
 | `--session ID[,ID]`       | Fetch sessions by uuid or 8+ char hex prefix (markdown output prints 8). Ignores project scope, `--before`/`--after`, and `--limit`; composes with `--verbose`, `--summary`, `--json`. A prefix matching nothing prints a warning to stderr. Cannot combine with `--timeline`. |
 | `--format markdown\|json` | Output format (default: markdown)                                   |
 | `--json`                  | Alias for `--format json`                                           |
-| `--include-notifications` | Include turns the harness wrote: subagent results, compaction summaries, CI and inter-session messages |
+| `--include-notifications` | Also show harness rows hidden by default: compaction summary text, CI events, interrupts, bare commands. Agent briefs and reports, inter-session messages and question answers are always shown and searched |
 | `--db PATH`               | Database path (default: `~/.claude-memory/conversations.db`)        |
 | `--cwd PATH`              | Override CWD for project auto-detect                                |
 | `--version`               | Print version                                                       |
@@ -62,7 +62,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/search_convers
 | `--lexical`               | Keyword ranking only, even with semantic search on                  |
 | `--format markdown\|json` | Output format (default: markdown)                                   |
 | `--json`                  | Alias for `--format json`                                           |
-| `--include-notifications` | Include turns the harness wrote: subagent results, compaction summaries, CI and inter-session messages |
+| `--include-notifications` | Also show harness rows hidden by default: compaction summary text, CI events, interrupts, bare commands. Agent briefs and reports, inter-session messages and question answers are always shown and searched |
 | `--db PATH`               | Database path (default: `~/.claude-memory/conversations.db`)        |
 | `--cwd PATH`              | Override CWD for project auto-detect                                |
 | `--version`               | Print version                                                       |

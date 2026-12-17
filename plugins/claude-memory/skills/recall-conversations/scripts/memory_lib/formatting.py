@@ -11,6 +11,47 @@ from pathlib import Path
 from typing import Optional
 
 
+_KIND_LABELS = {
+    "agent_brief": "Agent brief",
+    "agent_report": "Agent report",
+    "session_message": "Agent message",
+    "answer": "Answer",
+    "shell": "Shell",
+}
+COMPACTION_POINTER = "[conversation compacted here]"
+
+
+def role_label(msg: dict) -> str:
+    """Speaker label for a transcript row or excerpt."""
+    label = _KIND_LABELS.get(msg.get("kind") or "")
+    if label:
+        return label
+    if msg.get("is_notification"):
+        return "Notification"
+    return "User" if msg["role"] == "user" else "Assistant"
+
+
+def fetch_transcript(cursor, branch_db_id: int, include_notifications: bool) -> list[dict]:
+    """A branch's rows in order. By default: the search body, with each
+    compaction summary reduced to a pointer; every stored row when
+    include_notifications."""
+    from memory_lib.content import transcript_sql
+
+    clause = "" if include_notifications else f"AND {transcript_sql()}"
+    cursor.execute(f"""
+        SELECT m.role, m.content, m.timestamp, COALESCE(m.is_notification, 0), m.kind
+        FROM branch_messages bm
+        JOIN messages m ON bm.message_id = m.id
+        WHERE bm.branch_id = ? {clause}
+        ORDER BY m.timestamp ASC, m.id ASC
+    """, (branch_db_id,))
+    return [
+        {"role": r, "timestamp": t, "is_notification": notif, "kind": kind,
+         "content": COMPACTION_POINTER if kind == "compact_summary" and not include_notifications else c}
+        for r, c, t, notif, kind in cursor.fetchall()
+    ]
+
+
 def format_time(ts_str: Optional[str], fmt: str = "%H:%M") -> str:
     """
     Format ISO timestamp to specified format.
@@ -155,19 +196,17 @@ def format_markdown_session(session: dict, verbose: bool = False) -> str:
     if session.get("excerpts") is not None:
         lines.append("\n### Excerpts\n")
         for ex in session["excerpts"]:
-            role = "User" if ex["role"] == "user" else "Assistant"
-            lines.append(f"**{role}** ({format_time_full(ex.get('timestamp'))}): {ex['text']}\n")
+            lines.append(f"**{role_label(ex)}** ({format_time_full(ex.get('timestamp'))}): {ex['text']}\n")
         lines.append("---\n")
         return "\n".join(lines)
 
     lines.append("\n### Conversation\n")
 
     for msg in session.get("messages", []):
-        if msg.get("is_notification"):
-            role = "Notification"
-        else:
-            role = "User" if msg["role"] == "user" else "Assistant"
-        lines.append(f"**{role}:** {msg['content']}\n")
+        if msg["content"] == COMPACTION_POINTER:
+            lines.append(f"_{COMPACTION_POINTER}_\n")
+            continue
+        lines.append(f"**{role_label(msg)}:** {msg['content']}\n")
 
     lines.append("---\n")
     return "\n".join(lines)

@@ -377,7 +377,7 @@ class TestV7Migration:
 
         conn = get_db_connection({"db_path": str(db_file)})
 
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] >= 7
         assert list(tmp_path.glob("conversations.pre-v7-*.db"))
         for table in ("sessions", "messages", "branches"):
             col = "id" if table == "sessions" else "session_id"

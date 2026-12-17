@@ -40,7 +40,7 @@ BACKUP_MIN_INTERVAL_HOURS = 24
 
 # Highest PRAGMA user_version the data migrations reach. A fresh DB is stamped
 # with it, since it has no old rows to migrate.
-LATEST_DATA_VERSION = 7
+LATEST_DATA_VERSION = 8
 # Data migrations run under this lock, next to the DB, so concurrent hooks never
 # migrate (and back up) the same DB twice. Background callers wait this long.
 MIGRATE_LOCK_NAME = "migrate.lock"
@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   parent_session_id INTEGER REFERENCES sessions(id),
   git_branch TEXT,
   cwd TEXT,
-  imported_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  imported_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  forked_from TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id);
 
@@ -143,6 +144,7 @@ CREATE TABLE IF NOT EXISTS messages (
   has_thinking INTEGER DEFAULT 0,
   is_notification INTEGER DEFAULT 0,
   origin TEXT,
+  kind TEXT,
   UNIQUE(session_id, uuid)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
@@ -391,16 +393,18 @@ def _reaggregate_notification_branches(
             WHERE m.is_notification = 1
         """)
         branch_ids = [row[0] for row in cursor.fetchall()]
+    from memory_lib.content import searchable_sql
+
     for bid in branch_ids:
-        cursor.execute("""
-            SELECT m.content, m.role FROM branch_messages bm
+        cursor.execute(f"""
+            SELECT m.content, m.role, COALESCE(m.is_notification, 0) FROM branch_messages bm
             JOIN messages m ON bm.message_id = m.id
-            WHERE bm.branch_id = ? AND COALESCE(m.is_notification, 0) = 0
-            ORDER BY m.timestamp ASC
+            WHERE bm.branch_id = ? AND {searchable_sql()}
+            ORDER BY m.timestamp ASC, m.id ASC
         """, (bid,))
         rows = cursor.fetchall()
         agg = "\n".join(row[0] for row in rows)
-        human_user_count = sum(1 for row in rows if row[1] == "user")
+        human_user_count = sum(1 for row in rows if row[1] == "user" and not row[2])
         cursor.execute("UPDATE branches SET aggregated_content = ?, exchange_count = ? WHERE id = ?",
                        (agg, human_user_count, bid))
 
@@ -420,6 +424,14 @@ def _migrate_columns(conn: sqlite3.Connection, data: bool = True) -> None:
         conn.commit()
     if "origin" not in existing:
         cursor.execute("ALTER TABLE messages ADD COLUMN origin TEXT")
+        conn.commit()
+    if "kind" not in existing:
+        cursor.execute("ALTER TABLE messages ADD COLUMN kind TEXT")
+        conn.commit()
+    cursor.execute("PRAGMA table_info(sessions)")
+    session_cols = {row[1] for row in cursor.fetchall()}
+    if session_cols and "forked_from" not in session_cols:
+        cursor.execute("ALTER TABLE sessions ADD COLUMN forked_from TEXT")
         conn.commit()
 
     # branches DDL migration
@@ -591,6 +603,100 @@ def _data_migrations(conn: sqlite3.Connection, db_path: Path) -> None:
             conn.rollback()
             raise
 
+    # Message kinds: name every stored row, let agent reports and the like into
+    # the search body, and queue transcripts still on disk so the parser adds
+    # the rows only it can see (mid-turn messages, briefs, answers).
+    if conn.execute("PRAGMA user_version").fetchone()[0] == 7 and (
+            not db_path.name or _backup_db_before_migration(db_path, "v8-message-kinds")):
+        try:
+            tables = {row[0] for row in cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            # A partial schema from an older test fixture has nothing to backfill.
+            if {"sessions", "branches", "branch_messages", "import_log"} <= tables:
+                _backfill_message_kinds(cursor)
+                _queue_transcripts_for_reimport(cursor)
+            conn.execute("PRAGMA user_version = 8")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def _backfill_message_kinds(cursor: sqlite3.Cursor) -> None:
+    """Set kind on rows stored before kinds existed and rebuild what that changes.
+
+    Uses the importer's own text classifier, so a migrated row and a freshly
+    imported one agree. A branch is re-aggregated when one of its rows joined
+    the search body or stopped being a typed turn; only the latter resets its
+    summary, which reads typed turns alone.
+    """
+    from memory_lib.content import SEARCHABLE_KINDS, classify_stored
+
+    # The classifier reads only the start of a row.
+    cursor.execute(
+        "SELECT id, role, substr(content, 1, 400), COALESCE(is_notification, 0) "
+        "FROM messages WHERE kind IS NULL ORDER BY id")
+    by_tags: dict[tuple[str, int], list[int]] = {}
+    reaggregate: list[int] = []
+    retyped: list[int] = []
+    for mid, role, head, notification in cursor.fetchall():
+        tags = classify_stored(role, head or "", notification)
+        by_tags.setdefault(tags, []).append(mid)
+        if tags[1] != notification:
+            retyped.append(mid)
+        if tags[1] != notification or tags[0] in SEARCHABLE_KINDS:
+            reaggregate.append(mid)
+    for (kind, notification), ids in by_tags.items():
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            ph = ",".join("?" * len(chunk))
+            cursor.execute(
+                f"UPDATE messages SET kind = ?, is_notification = ? WHERE id IN ({ph})",
+                (kind, notification, *chunk))
+
+    def branches_of(message_ids: list[int]) -> list[int]:
+        found: set[int] = set()
+        for i in range(0, len(message_ids), 500):
+            chunk = message_ids[i:i + 500]
+            ph = ",".join("?" * len(chunk))
+            cursor.execute(
+                f"SELECT DISTINCT branch_id FROM branch_messages WHERE message_id IN ({ph})", chunk)
+            found.update(row[0] for row in cursor.fetchall())
+        return sorted(found)
+
+    _reaggregate_notification_branches(cursor, branches_of(reaggregate))
+    stale = branches_of(retyped)
+    for i in range(0, len(stale), 500):
+        chunk = stale[i:i + 500]
+        ph = ",".join("?" * len(chunk))
+        cursor.execute(f"UPDATE branches SET summary_version = NULL WHERE id IN ({ph})", chunk)
+
+
+def _queue_transcripts_for_reimport(cursor: sqlite3.Cursor) -> set[str]:
+    """Clear the import hash of every stored session whose transcript is on disk.
+
+    Found on disk, not only through import_log: the Stop hook never writes it,
+    so most synced sessions have no row. A NULL hash also makes memory-setup
+    start the bulk re-import. Returns the session keys found.
+    """
+    cursor.execute("SELECT uuid FROM sessions")
+    stored = {row[0][-36:] for row in cursor.fetchall()}
+    cursor.execute("SELECT file_path FROM import_log ORDER BY id")
+    paths = {Path(row[0]) for row in cursor.fetchall()}
+    for root, pattern in ((DEFAULT_PROJECTS_DIR, "*/*.jsonl"), (DEFAULT_CODEX_SESSIONS_DIR, "**/*.jsonl")):
+        if root.exists():
+            paths.update(root.glob(pattern))
+    on_disk: set[str] = set()
+    for path in sorted(paths):
+        key = path.stem[-36:]
+        if key not in stored or not path.exists():
+            continue
+        on_disk.add(key)
+        cursor.execute("""
+            INSERT INTO import_log (file_path, file_hash, mtime_ns) VALUES (?, NULL, NULL)
+            ON CONFLICT(file_path) DO UPDATE SET file_hash = NULL, mtime_ns = NULL
+        """, (str(path),))
+    return on_disk
+
 
 def _tag_harness_messages(cursor: sqlite3.Cursor) -> None:
     """Flag existing harness-written user messages and rebuild only their branches.
@@ -655,26 +761,7 @@ def _repair_branches_and_drop_dayflow(cursor: sqlite3.Cursor) -> None:
                    "(SELECT project_id FROM sessions WHERE project_id IS NOT NULL)",
                    (f"%{DAYFLOW_CWD_MARKER}%",))
 
-    # Find transcripts on disk, not only through import_log: the Stop hook never
-    # writes it, so most synced sessions have no row. A NULL hash also makes
-    # memory-setup start the bulk re-import.
-    cursor.execute("SELECT uuid FROM sessions")
-    stored = {row[0][-36:] for row in cursor.fetchall()}
-    cursor.execute("SELECT file_path FROM import_log ORDER BY id")
-    paths = {Path(row[0]) for row in cursor.fetchall()}
-    for root, pattern in ((DEFAULT_PROJECTS_DIR, "*/*.jsonl"), (DEFAULT_CODEX_SESSIONS_DIR, "**/*.jsonl")):
-        if root.exists():
-            paths.update(root.glob(pattern))
-    on_disk: set[str] = set()
-    for path in sorted(paths):
-        key = path.stem[-36:]
-        if key not in stored or not path.exists():
-            continue
-        on_disk.add(key)
-        cursor.execute("""
-            INSERT INTO import_log (file_path, file_hash, mtime_ns) VALUES (?, NULL, NULL)
-            ON CONFLICT(file_path) DO UPDATE SET file_hash = NULL, mtime_ns = NULL
-        """, (str(path),))
+    on_disk = _queue_transcripts_for_reimport(cursor)
 
     cursor.execute("""
         SELECT s.uuid, b.id FROM sessions s

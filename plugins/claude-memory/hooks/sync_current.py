@@ -51,11 +51,11 @@ from memory_lib.db import (
     resolve_project_cwd,
     setup_logging,
 )
-from memory_lib.content import extract_text_content, is_notification_content, is_tool_result, parse_origin
 from memory_lib.parsing import (
     parse_jsonl_file, parse_all_with_uuids, extract_session_metadata,
     find_all_branches, compute_branch_metadata, aggregate_branch_content,
-    prune_stale_branches,
+    prune_stale_branches, synthesize_entries, attach_synthetic, insert_messages,
+    forked_from,
 )
 from memory_lib.formatting import get_project_key, normalize_project_key, parse_project_key
 from memory_lib.summarizer import SUMMARY_VERSION, compute_context_summary
@@ -255,6 +255,7 @@ def sync_entries(
 
     if not messages:
         return 0
+    attach_synthetic(branches, [m for m in messages if m.get("anchorUuid")])
 
     # Extract session-level metadata from all entries (before project insert so we can use cwd)
     meta = extract_session_metadata(all_entries)
@@ -294,69 +295,15 @@ def sync_entries(
     cursor.execute("SELECT id FROM sessions WHERE uuid = ?", (session_uuid,))
     session_id = cursor.fetchone()[0]
 
-    # Build set of all UUIDs claimed by any branch (filter for message insertion)
+    parent = forked_from(all_entries, session_uuid)
+    if parent:
+        cursor.execute("UPDATE sessions SET forked_from = ? WHERE id = ?", (parent, session_id))
+
+    # Step 2: Insert messages that belong to a branch, dedup by (session_id, uuid)
     valid_branch_uuids = set()
     for branch in branches:
         valid_branch_uuids.update(branch["uuids"])
-
-    # Step 2: Insert messages that belong to a branch, dedup by (session_id, uuid)
-    existing_uuids = set()
-    cursor.execute(
-        "SELECT uuid FROM messages WHERE session_id = ? AND uuid IS NOT NULL",
-        (session_id,)
-    )
-    existing_uuids = {row[0] for row in cursor.fetchall()}
-
-    new_count = 0
-    for entry in messages:
-        entry_type = entry.get("type")
-        if entry_type not in ("user", "assistant"):
-            continue
-
-        message = entry.get("message", {})
-        content = message.get("content", "")
-
-        if entry_type == "user" and is_tool_result(content):
-            continue
-
-        uuid = entry.get("uuid")
-        if not uuid:
-            continue
-
-        # Skip messages not claimed by any branch (prevents orphan ingestion)
-        if uuid not in valid_branch_uuids:
-            continue
-
-        notification = 1 if (entry_type == "user" and is_notification_content(content)) else 0
-
-        text, has_tool_use, has_thinking, tool_summary = extract_text_content(content)
-        if not text:
-            continue
-
-        if uuid in existing_uuids:
-            continue
-
-        origin = parse_origin(entry)
-        cursor.execute("""
-            INSERT INTO messages (session_id, uuid, parent_uuid, timestamp, role, content, tool_summary, has_tool_use, has_thinking, is_notification, origin)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(session_id, uuid) DO NOTHING
-        """, (
-            session_id,
-            uuid,
-            entry.get("parentUuid"),
-            entry.get("timestamp"),
-            entry_type,
-            text,
-            tool_summary,
-            has_tool_use,
-            has_thinking,
-            notification,
-            origin,
-        ))
-        if cursor.rowcount > 0:
-            new_count += 1
-            existing_uuids.add(uuid)
+    new_count = insert_messages(cursor, session_id, messages, valid_branch_uuids)
 
     # Step 3: Build uuid -> message_id mapping
     cursor.execute(
@@ -499,7 +446,7 @@ def sync_session(conn: sqlite3.Connection, filepath: Path, project_dir: Path) ->
         session_uuid = session_uuid[6:]
 
     all_entries = list(parse_all_with_uuids(filepath))
-    messages = list(parse_jsonl_file(filepath))
+    messages = list(parse_jsonl_file(filepath)) + synthesize_entries(filepath, session_uuid)
     project_key = project_dir.name
     fallback_project_path = parse_project_key(project_key)
     return sync_entries(conn, session_uuid, all_entries, messages, project_key, fallback_project_path)

@@ -27,7 +27,7 @@ from memory_lib.cli_common import (
     validate_limit,
     volume_flags,
 )
-from memory_lib.content import sanitize_fts_term, strip_system_reminders
+from memory_lib.content import sanitize_fts_term, searchable_sql, strip_system_reminders
 from memory_lib.db import detect_fts_support, load_settings
 from memory_lib.embeddings import (
     QUERY_PROMPT,
@@ -37,7 +37,7 @@ from memory_lib.embeddings import (
     index_size,
     vector_hits,
 )
-from memory_lib.formatting import format_markdown_session, format_json_sessions
+from memory_lib.formatting import fetch_transcript, format_markdown_session, format_json_sessions
 
 
 EXAMPLES = """
@@ -81,11 +81,11 @@ def fetch_excerpts(
     Uses the message-level index with the same query and tokenizer that ranked the
     session, so an excerpt exists exactly when the session matched on that message.
     """
-    notif_clause = "" if include_notifications else "AND COALESCE(m.is_notification, 0) = 0"
+    notif_clause = "" if include_notifications else f"AND {searchable_sql()}"
     if fts_level == "fts5":
         cursor.execute(f"""
             SELECT m.role, m.timestamp,
-                   snippet(messages_fts, 0, '**', '**', '…', {SNIPPET_TOKENS})
+                   snippet(messages_fts, 0, '**', '**', '…', {SNIPPET_TOKENS}), m.kind
             FROM messages_fts
             JOIN messages m ON messages_fts.rowid = m.id
             JOIN branch_messages bm ON bm.message_id = m.id
@@ -96,7 +96,7 @@ def fetch_excerpts(
     elif fts_level == "fts4":
         cursor.execute(f"""
             SELECT m.role, m.timestamp,
-                   snippet(messages_fts, '**', '**', '…', -1, {SNIPPET_TOKENS})
+                   snippet(messages_fts, '**', '**', '…', -1, {SNIPPET_TOKENS}), m.kind
             FROM messages_fts
             JOIN messages m ON messages_fts.rowid = m.id
             JOIN branch_messages bm ON bm.message_id = m.id
@@ -107,16 +107,17 @@ def fetch_excerpts(
     else:
         like = " OR ".join("m.content LIKE ?" for _ in terms)
         cursor.execute(f"""
-            SELECT m.role, m.timestamp, m.content
+            SELECT m.role, m.timestamp, m.content, m.kind
             FROM branch_messages bm
             JOIN messages m ON bm.message_id = m.id
             WHERE bm.branch_id = ? AND ({like}) {notif_clause}
             ORDER BY m.timestamp LIMIT ?
         """, (branch_db_id, *(f"%{t}%" for t in terms), EXCERPTS_PER_SESSION))
-        rows = [(role, ts, _like_window(content or "", terms)) for role, ts, content in cursor.fetchall()]
+        rows = [(role, ts, _like_window(content or "", terms), kind)
+                for role, ts, content, kind in cursor.fetchall()]
 
     rows.sort(key=lambda r: r[1] or "")
-    return [{"role": role, "timestamp": ts, "text": text} for role, ts, text in rows]
+    return [{"role": role, "timestamp": ts, "text": text, "kind": kind} for role, ts, text, kind in rows]
 
 
 def _like_window(content: str, terms: list[str]) -> str:
@@ -258,18 +259,7 @@ def search_sessions(
             if not session_data["excerpts"] and branch_db_id in matched_exchange:
                 session_data["excerpts"] = exchange_excerpt(cursor, matched_exchange[branch_db_id])
         else:
-            notif_clause = "" if include_notifications else "AND COALESCE(m.is_notification, 0) = 0"
-            cursor.execute(f"""
-                SELECT m.role, m.content, m.timestamp, COALESCE(m.is_notification, 0) as is_notification
-                FROM branch_messages bm
-                JOIN messages m ON bm.message_id = m.id
-                WHERE bm.branch_id = ? {notif_clause}
-                ORDER BY m.timestamp ASC
-            """, (branch_db_id,))
-            session_data["messages"] = [
-                {"role": r, "content": c, "timestamp": t, "is_notification": notif}
-                for r, c, t, notif in cursor.fetchall()
-            ]
+            session_data["messages"] = fetch_transcript(cursor, branch_db_id, include_notifications)
 
         if verbose:
             session_data["files_modified"] = json.loads(files_json) if files_json else []

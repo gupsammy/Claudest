@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import sqlite3
 import sys
 
@@ -28,7 +29,20 @@ from memory_lib.cli_common import (
     validate_limit,
     volume_flags,
 )
-from memory_lib.formatting import fetch_transcript, format_markdown_session, format_json_sessions
+from memory_lib.budget import (
+    add_budget_args,
+    budget_chars,
+    parse_message_id,
+    to_digests,
+    window_around,
+    zoom,
+)
+from memory_lib.formatting import (
+    fetch_transcript,
+    format_json_sessions,
+    format_markdown_session,
+    summary_topic,
+)
 
 # Hex and dashes only: the prefixes go into a LIKE pattern, so % and _ must never pass.
 _SESSION_PREFIX_RE = re.compile(r"^[0-9a-fA-F-]{8,}$")
@@ -51,8 +65,15 @@ def parse_session_prefixes(raw: str, fmt: str) -> list[str]:
 
 EXAMPLES = """
 EXAMPLES
-  Last 5 sessions in current project (auto-detected):
+  Last 5 sessions in current project (auto-detected). Output over the budget
+  (8000 tokens) comes back as digests, each with the commands to read more:
     recent_chats.py --limit 5 --verbose
+
+  Read around one message (ids are printed by digests and search hits):
+    recent_chats.py --around m148212
+
+  One whole session, whatever its size:
+    recent_chats.py --session 1c634ac2 --full
 
   Run-retro on current project:
     recent_chats.py --limit 20 --verbose
@@ -188,14 +209,6 @@ def format_markdown(sessions: list[dict], verbose: bool = False) -> str:
     return "\n".join(lines)
 
 
-def summary_topic(context_summary: str | None) -> str:
-    """Pull the topic out of a rendered summary; its first line is only a date header."""
-    for line in (context_summary or "").splitlines():
-        if line.startswith("**Topic:**"):
-            return line[len("**Topic:**"):].split(" | **Status:**")[0].strip()
-    return ""
-
-
 def get_timeline(
     conn: sqlite3.Connection,
     sort_order: str,
@@ -281,20 +294,91 @@ def get_timeline(
     return results
 
 
-def format_timeline_markdown(rows: list[dict]) -> str:
+def _timeline_row(r: dict) -> str:
+    date = (r["started_at"] or "")[:10]
+    branch = r["git_branch"] or "-"
+    row = f"- {date}  [{r['exchanges']}ex/{r['tools']}t]  ({branch})  {r['project']}  {r['uuid']}"
+    return f"{row}\n    {r['title']}" if r["title"] else row
+
+
+def format_timeline_markdown(rows: list[dict], more: dict | None = None) -> str:
     if not rows:
         return "No sessions found."
     lines = [f"# Session Timeline ({len(rows)} sessions)\n"]
-    for r in rows:
-        date = (r["started_at"] or "")[:10]
-        branch = r["git_branch"] or "-"
-        lines.append(
-            f"- {date}  [{r['exchanges']}ex/{r['tools']}t]  ({branch})  "
-            f"{r['project']}  {r['uuid']}"
-        )
-        if r["title"]:
-            lines.append(f"    {r['title']}")
+    lines.extend(_timeline_row(r) for r in rows)
+    if more:
+        lines.append(f"\n{more['left']} more sessions: `{more['command']}`")
     return "\n".join(lines)
+
+
+def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace) -> dict | None:
+    """Shrink the timeline in place to the budget: titles go first, then the
+    rows that do not fit. Returns {left, command} for the rows cut, else None."""
+    if budget is None or len(format_timeline_markdown(rows)) <= budget:
+        return None
+    for r in rows:
+        r["title"] = ""
+
+    def next_window(last: str) -> str:
+        parts = ["--timeline", "--sort-order", args.sort_order]
+        if args.sort_order == "desc":
+            parts += ["--before", shlex.quote(last)]
+            parts += ["--after", shlex.quote(args.after)] if args.after else []
+        else:
+            parts += ["--after", shlex.quote(last)]
+            parts += ["--before", shlex.quote(args.before)] if args.before else []
+        if args.all_projects:
+            parts.append("--all-projects")
+        elif args.project:
+            parts += ["--project", shlex.quote(args.project)]
+        if args.cwd:
+            parts += ["--cwd", shlex.quote(args.cwd)]
+        return zoom("recent_chats.py", *parts)
+
+    # Heading and continuation line, measured with a stand-in timestamp.
+    used, keep = 100 + len(next_window(rows[0]["started_at"] or "")), 0
+    for r in rows:
+        used += len(_timeline_row(r)) + 1
+        if used > budget and keep:
+            break
+        keep += 1
+    if keep == len(rows):
+        return None
+    left = len(rows) - keep
+    del rows[keep:]
+    return {"left": left, "command": next_window(rows[-1]["started_at"])}
+
+
+def get_window(
+    conn: sqlite3.Connection, message_id: int, budget: int | None,
+    include_notifications: bool, grow: str,
+) -> tuple[dict, str] | None:
+    """One session holding the messages around message_id, plus a heading."""
+    cursor = conn.cursor()
+    # Leave room for the header and the two zoom lines.
+    window = window_around(cursor, message_id, budget - 700 if budget else None,
+                           include_notifications, grow)
+    if not window:
+        return None
+    project, started_at, ended_at, git_branch = cursor.execute("""
+        SELECT p.name, b.started_at, b.ended_at, s.git_branch
+        FROM branches b JOIN sessions s ON b.session_id = s.id
+        JOIN projects p ON s.project_id = p.id WHERE b.id = ?
+    """, (window["branch_id"],)).fetchone()
+    commands = []
+    if window["earlier"] is not None:
+        commands.append({"label": "Earlier",
+                         "command": zoom("recent_chats.py", "--until", f"m{window['earlier']}")})
+    if window["later"] is not None:
+        commands.append({"label": "Later",
+                         "command": zoom("recent_chats.py", "--from", f"m{window['later']}")})
+    first, last, total = window["position"]
+    session = {
+        "uuid": window["uuid"], "project": project, "started_at": started_at,
+        "ended_at": ended_at, "git_branch": git_branch,
+        "messages": window["messages"], "zoom": commands,
+    }
+    return session, f"# Messages {first}-{last} of {total} (m{message_id})\n"
 
 
 def main():
@@ -304,6 +388,7 @@ def main():
         epilog=EXAMPLES,
     )
     add_common_args(parser, default_limit=5)
+    add_budget_args(parser)
     parser.add_argument("--sort-order", choices=["desc", "asc"], default="desc",
                         help="Sort order (default: desc).")
     parser.add_argument("--before", type=str,
@@ -319,15 +404,52 @@ def main():
     mode.add_argument("--session", type=str, default=None,
                       help="Fetch specific sessions by uuid or 8+ char prefix, comma-separated. "
                            "Ignores project scope, --before/--after, and --limit.")
+    mode.add_argument("--around", type=str, default=None, metavar="mID",
+                      help="Messages around one message, as many as the budget holds. "
+                           "Ids are printed by digests and by search hits.")
+    mode.add_argument("--from", dest="start_at", type=str, default=None, metavar="mID",
+                      help="Like --around, but the window starts at the message.")
+    mode.add_argument("--until", dest="end_at", type=str, default=None, metavar="mID",
+                      help="Like --around, but the window ends at the message.")
 
     args = parser.parse_args()
     fmt = resolve_format(args)
+    budget = budget_chars(args)
+    budget_meta = {"tokens": None if budget is None else args.budget, "reduced": None}
+
+    for raw, grow in ((args.around, "both"), (args.start_at, "forward"), (args.end_at, "back")):
+        if raw is None:
+            continue
+        message_id = parse_message_id(raw)
+        if message_id is None:
+            emit_error("invalid_message_id", f"expected a message id like m148212, got {raw!r}",
+                       "--around m148212  (ids are printed by digests and search hits)", fmt)
+            sys.exit(2)
+        conn = open_db_or_exit(args.db, fmt)
+        try:
+            found = get_window(conn, message_id, budget, args.include_notifications, grow)
+        except Exception as e:
+            emit_error("query_failed", str(e), None, fmt)
+            sys.exit(1)
+        finally:
+            conn.close()
+        if not found:
+            emit_error("message_not_found", f"no message m{message_id}", None, fmt)
+            sys.exit(1)
+        session, heading = found
+        if fmt == "json":
+            print(format_json_sessions([session], {"budget": budget_meta}))
+        else:
+            print(heading)
+            print(format_markdown_session(session, verbose=False))
+        return
 
     if args.timeline:
         conn = open_db_or_exit(args.db, fmt)
         try:
             scope, auto_detected = resolve_scope(args, conn, fmt)
             rows = get_timeline(conn, args.sort_order, args.before, args.after, scope)
+            more = fit_timeline(rows, budget, args)
         except Exception as e:
             emit_error("query_failed", str(e), None, fmt)
             sys.exit(1)
@@ -337,11 +459,12 @@ def main():
             print(json.dumps({
                 "timeline": rows,
                 "count": len(rows),
+                "more": more,
                 "scope": {"projects": scope.values if scope else None,
                           "auto_detected": auto_detected},
             }, indent=2))
         else:
-            print(format_timeline_markdown(rows))
+            print(format_timeline_markdown(rows, more))
         return
 
     limit = validate_limit(args, fmt)
@@ -366,6 +489,25 @@ def main():
             summary=args.summary,
             session_prefixes=prefixes,
         )
+        # Summaries are digests already; transcripts become digests when too large.
+        too_large = (not args.summary and budget is not None
+                     and len(format_markdown(sessions, verbose=args.verbose)) > budget)
+        if sessions and (args.summary or too_large):
+            headers = [
+                len(format_markdown_session({**s, "messages": [], "summary": None}, verbose=True))
+                for s in sessions
+            ] if args.verbose else None
+            # File, commit and tool lists alone can pass the budget; they go first.
+            if headers and budget is not None and sum(headers) > budget // 2:
+                for s in sessions:
+                    for key in ("files_modified", "commits", "tool_counts"):
+                        s.pop(key, None)
+                headers, args.verbose = None, False
+                emit_warning("--verbose details dropped to fit the budget; "
+                             "ask for fewer sessions or pass --full", fmt)
+            to_digests(conn.cursor(), sessions, budget, args.include_notifications,
+                       header_chars=headers)
+            budget_meta["reduced"] = "digest" if too_large else None
     except Exception as e:
         emit_error("query_failed", str(e), None, fmt)
         sys.exit(1)
@@ -390,6 +532,7 @@ def main():
                 "auto_detected": auto_detected,
             },
             "has_more": not prefixes and len(sessions) == limit,
+            "budget": budget_meta,
             **volume_flags(content_chars, args.summary),
         }
         print(format_json_sessions(sessions, meta))

@@ -37,7 +37,20 @@ from memory_lib.embeddings import (
     index_size,
     vector_hits,
 )
-from memory_lib.formatting import fetch_transcript, format_markdown_session, format_json_sessions
+from memory_lib.budget import (
+    add_budget_args,
+    budget_chars,
+    neighbours,
+    to_digests,
+    transcript_tokens,
+    zoom,
+)
+from memory_lib.formatting import (
+    fetch_transcript,
+    format_json_sessions,
+    format_markdown_session,
+    summary_topic,
+)
 
 
 EXAMPLES = """
@@ -54,9 +67,16 @@ EXAMPLES
   Override project (auto-detect doesn't apply):
     search_conversations.py -q "auth" --project pkm
 
-  Matching passages only, then read one session in full:
-    search_conversations.py -q "worktree backup" --excerpts
-    recent_chats.py --session 1c634ac2
+  Default output is the matching passages, each with its message id and the
+  message before and after it. Read on from any hit:
+    search_conversations.py -q "worktree backup"
+    recent_chats.py --around m148212
+
+  Only sessions from a date window:
+    search_conversations.py -q "migration" --after 2026-12-01 --before 2026-12-15
+
+  Whole transcripts of the matching sessions, whatever their size:
+    search_conversations.py -q "worktree backup" --full
 """
 
 EXCERPTS_PER_SESSION = 3
@@ -85,7 +105,7 @@ def fetch_excerpts(
     if fts_level == "fts5":
         cursor.execute(f"""
             SELECT m.role, m.timestamp,
-                   snippet(messages_fts, 0, '**', '**', '…', {SNIPPET_TOKENS}), m.kind
+                   snippet(messages_fts, 0, '**', '**', '…', {SNIPPET_TOKENS}), m.kind, m.id
             FROM messages_fts
             JOIN messages m ON messages_fts.rowid = m.id
             JOIN branch_messages bm ON bm.message_id = m.id
@@ -96,7 +116,7 @@ def fetch_excerpts(
     elif fts_level == "fts4":
         cursor.execute(f"""
             SELECT m.role, m.timestamp,
-                   snippet(messages_fts, '**', '**', '…', -1, {SNIPPET_TOKENS}), m.kind
+                   snippet(messages_fts, '**', '**', '…', -1, {SNIPPET_TOKENS}), m.kind, m.id
             FROM messages_fts
             JOIN messages m ON messages_fts.rowid = m.id
             JOIN branch_messages bm ON bm.message_id = m.id
@@ -107,17 +127,18 @@ def fetch_excerpts(
     else:
         like = " OR ".join("m.content LIKE ?" for _ in terms)
         cursor.execute(f"""
-            SELECT m.role, m.timestamp, m.content, m.kind
+            SELECT m.role, m.timestamp, m.content, m.kind, m.id
             FROM branch_messages bm
             JOIN messages m ON bm.message_id = m.id
             WHERE bm.branch_id = ? AND ({like}) {notif_clause}
             ORDER BY m.timestamp LIMIT ?
         """, (branch_db_id, *(f"%{t}%" for t in terms), EXCERPTS_PER_SESSION))
-        rows = [(role, ts, _like_window(content or "", terms), kind)
-                for role, ts, content, kind in cursor.fetchall()]
+        rows = [(role, ts, _like_window(content or "", terms), kind, mid)
+                for role, ts, content, kind, mid in cursor.fetchall()]
 
     rows.sort(key=lambda r: r[1] or "")
-    return [{"role": role, "timestamp": ts, "text": text, "kind": kind} for role, ts, text, kind in rows]
+    return [{"id": mid, "role": role, "timestamp": ts, "text": text, "kind": kind}
+            for role, ts, text, kind, mid in rows]
 
 
 def _like_window(content: str, terms: list[str]) -> str:
@@ -142,12 +163,17 @@ def search_sessions(
     summary: bool = False,
     excerpts: bool = False,
     vector: list[tuple[int, float, int]] | None = None,
+    before: str | None = None,
+    after: str | None = None,
+    context: bool = False,
 ) -> list[dict]:
     """Search sessions via FTS5/FTS4 (BM25-ranked when available) or LIKE fallback.
 
     With `vector` (branch_id, similarity, message_id hits from semantic search),
     keyword and vector rankings are fused by reciprocal rank.
     Each session carries one body: its summary, its matching excerpts, or every message.
+    before/after window the session start, for both rankers. With `context`, each
+    excerpt also carries the message before and after it.
     """
     cursor = conn.cursor()
 
@@ -160,6 +186,14 @@ def search_sessions(
     terms = query.split()
     if not terms:
         return []
+
+    date_sql, date_params = "", []
+    if before:
+        date_sql += " AND b.started_at < ?"
+        date_params.append(before)
+    if after:
+        date_sql += " AND b.started_at > ?"
+        date_params.append(after)
 
     params: list = []
     fts_query = None
@@ -189,6 +223,8 @@ def search_sessions(
             placeholders = ",".join("?" * len(scope.values))
             sql += f" AND p.{scope.column} IN ({placeholders})"
             params.extend(scope.values)
+        sql += date_sql
+        params.extend(date_params)
 
         if fts_level == "fts5":
             sql += " ORDER BY bm25(branches_fts) LIMIT ?"
@@ -212,6 +248,8 @@ def search_sessions(
             placeholders = ",".join("?" * len(scope.values))
             sql += f" AND p.{scope.column} IN ({placeholders})"
             params.extend(scope.values)
+        sql += date_sql
+        params.extend(date_params)
 
         sql += " ORDER BY b.ended_at DESC LIMIT ?"
         params.append(pool)
@@ -221,6 +259,13 @@ def search_sessions(
 
     matched_exchange: dict[int, int] = {}
     if vector is not None:
+        if date_sql and vector:
+            ids = [bid for bid, _s, _m in vector]
+            cursor.execute(
+                f"SELECT b.id FROM branches b WHERE b.id IN ({','.join('?' * len(ids))}){date_sql}",
+                ids + date_params)
+            in_window = {row[0] for row in cursor.fetchall()}
+            vector = [hit for hit in vector if hit[0] in in_window]
         by_branch = {row[8]: row for row in sessions}
         matched_exchange = {bid: mid for bid, _score, mid in vector}
         fused = fuse(list(by_branch), [bid for bid, _s, _m in vector], limit)
@@ -258,6 +303,20 @@ def search_sessions(
             )
             if not session_data["excerpts"] and branch_db_id in matched_exchange:
                 session_data["excerpts"] = exchange_excerpt(cursor, matched_exchange[branch_db_id])
+            hits = session_data["excerpts"]
+            if context:
+                for hit in hits:
+                    hit["before"], hit["after"] = neighbours(
+                        cursor, branch_db_id, hit["id"], include_notifications)
+            session_data["topic"] = summary_topic(context_summary)[:120]
+            size = transcript_tokens(cursor, branch_db_id, include_notifications)
+            session_data["zoom"] = [
+                {"label": "Read around a hit",
+                 "command": zoom("recent_chats.py", "--around", f"m{hits[0]['id']}")},
+            ] if hits else []
+            session_data["zoom"].append(
+                {"label": f"Whole session (~{size} tokens)",
+                 "command": zoom("recent_chats.py", "--session", uuid[:8])})
         else:
             session_data["messages"] = fetch_transcript(cursor, branch_db_id, include_notifications)
 
@@ -279,7 +338,7 @@ def exchange_excerpt(cursor: sqlite3.Cursor, message_id: int) -> list[dict]:
     text = strip_system_reminders(row[2] or "")
     if len(text) > EXCHANGE_EXCERPT_CHARS:
         text = text[:EXCHANGE_EXCERPT_CHARS] + "…"
-    return [{"role": row[0], "timestamp": row[1], "text": text}]
+    return [{"id": message_id, "role": row[0], "timestamp": row[1], "text": text}]
 
 
 def semantic_hits(
@@ -303,13 +362,39 @@ def semantic_hits(
                        min_score=float(settings["semantic_min_score"]))
 
 
-def format_markdown(sessions: list[dict], query: str, verbose: bool = False) -> str:
-    if not sessions:
+def _listed_row(session: dict) -> str:
+    return f"- {(session['started_at'] or '')[:10]}  {session['uuid'][:8]}  {session.get('topic', '')}"
+
+
+def format_markdown(
+    sessions: list[dict], query: str, verbose: bool = False, listed: list[dict] | None = None,
+) -> str:
+    if not sessions and not listed:
         return f"No sessions found for query: {query}"
-    lines = [f"# Search Results: \"{query}\" ({len(sessions)} sessions)\n"]
+    total = len(sessions) + len(listed or [])
+    lines = [f"# Search Results: \"{query}\" ({total} sessions)\n"]
     for session in sessions:
         lines.append(format_markdown_session(session, verbose=verbose))
+    if listed:
+        lines.append(f"{len(listed)} more matching sessions, best first. Read one: "
+                     f"`{zoom('recent_chats.py', '--session', listed[0]['uuid'][:8])}`\n")
+        lines.extend(_listed_row(s) for s in listed)
     return "\n".join(lines)
+
+
+def list_overflow(sessions: list[dict], budget: int, verbose: bool) -> list[dict]:
+    """Cut the lowest-ranked sessions that do not fit down to one line each.
+
+    Removes them from `sessions` and returns them.
+    """
+    sizes = [len(format_markdown_session(s, verbose=verbose)) + 1 for s in sessions]
+    rows = [len(_listed_row(s)) + 1 for s in sessions]
+    keep = len(sessions)
+    while keep > 1 and 400 + sum(sizes[:keep]) + sum(rows[keep:]) > budget:
+        keep -= 1
+    listed = sessions[keep:]
+    del sessions[keep:]
+    return listed
 
 
 def main():
@@ -321,10 +406,13 @@ def main():
     parser.add_argument("--query", "-q", type=str, required=True,
                         help="Search keywords (BM25-ranked when FTS5 is available).")
     add_common_args(parser, default_limit=5)
+    add_budget_args(parser)
+    parser.add_argument("--before", type=str, help="Sessions started before this datetime (ISO).")
+    parser.add_argument("--after", type=str, help="Sessions started after this datetime (ISO).")
     parser.add_argument("--excerpts", action="store_true",
-                        help=f"Return up to {EXCERPTS_PER_SESSION} matching passages per session "
-                             "instead of the full transcript. Read a whole session with "
-                             "recent_chats.py --session UUID.")
+                        help=f"Matching passages only (up to {EXCERPTS_PER_SESSION} per session), "
+                             "without the message before and after each. The default adds "
+                             "those; --full returns whole transcripts.")
     parser.add_argument("--lexical", action="store_true",
                         help="Keyword ranking only, even when semantic_search is enabled.")
 
@@ -335,6 +423,11 @@ def main():
         sys.exit(2)
     fmt = resolve_format(args)
     limit = validate_limit(args, fmt)
+    budget = budget_chars(args)
+    budget_meta = {"tokens": None if budget is None else args.budget, "reduced": None}
+    # One body per session: summary, passages (the default), or with --full every message.
+    passages = not args.summary and (args.excerpts or not args.full)
+    listed: list[dict] = []
 
     settings = load_settings()
     conn = open_db_or_exit(args.db, fmt)
@@ -362,9 +455,31 @@ def main():
             verbose=args.verbose,
             include_notifications=args.include_notifications,
             summary=args.summary,
-            excerpts=args.excerpts,
+            excerpts=passages,
             vector=vector,
+            before=args.before,
+            after=args.after,
+            context=passages and not args.excerpts,
         )
+        if args.summary and sessions:
+            to_digests(conn.cursor(), sessions, budget, args.include_notifications, outline=False)
+        elif passages and budget is not None:
+            # Too large: drop the neighbouring messages, then keep one passage a session.
+            def too_large() -> bool:
+                return len(format_markdown(sessions, args.query, verbose=args.verbose)) > budget
+            if too_large():
+                budget_meta["reduced"] = "no_context"
+                for s in sessions:
+                    for hit in s["excerpts"]:
+                        hit.pop("before", None)
+                        hit.pop("after", None)
+            if too_large():
+                budget_meta["reduced"] = "one_passage"
+                for s in sessions:
+                    del s["excerpts"][1:]
+            if too_large():
+                budget_meta["reduced"] = "listed"
+                listed = list_overflow(sessions, budget, args.verbose)
     except Exception as e:
         emit_error("query_failed", str(e), None, fmt)
         sys.exit(1)
@@ -386,13 +501,15 @@ def main():
                 "auto_detected": auto_detected,
             },
             "has_more": len(sessions) == limit,
+            "budget": budget_meta,
+            "listed_sessions": listed,
             **volume_flags(content_chars, args.summary),
         }
         if retrieval:
             meta["retrieval"] = retrieval
         print(format_json_sessions(sessions, meta))
     else:
-        print(format_markdown(sessions, args.query, verbose=args.verbose))
+        print(format_markdown(sessions, args.query, verbose=args.verbose, listed=listed))
         emit_volume_signal(content_chars, len(sessions), args.summary, fmt)
 
 

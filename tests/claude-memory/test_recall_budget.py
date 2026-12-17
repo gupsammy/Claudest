@@ -215,6 +215,21 @@ class TestWindows:
         window = window_around(memory_db.cursor(), ids[3], None, False)
         assert [m["id"] for m in window["messages"]] == [i for i in ids if i != ids[2]]
 
+    def test_message_larger_than_the_budget_is_clipped_with_a_way_to_read_it(self, db):
+        conn, path = db
+        _, _, ids = _session(conn, 0, ["ask", "HEAD " + "y" * 200_000 + " TAIL", "bye"])
+        proc = _run(RECENT, path, "--around", f"m{ids[1]}")
+        assert len(proc.stdout) <= BUDGET_CHARS
+        assert "HEAD" in proc.stdout and "TAIL" not in proc.stdout and CLIPPED in proc.stdout
+        whole = next(c for c in _printed_commands(proc.stdout) if "--budget" in c)
+        assert "TAIL" in _follow(whole).stdout
+
+    def test_budget_smaller_than_the_overhead_still_limits_the_window(self, db):
+        conn, path = db
+        _, _, ids = _session(conn, 0, _bodies("s0", 40, 1000))
+        out = _run(RECENT, path, "--around", f"m{ids[20]}", "--budget", "175").stdout
+        assert "# Messages 21-21 of 40" in out and len(out) < 2000
+
     def test_unknown_or_malformed_id_fails_cleanly(self, db):
         _conn, path = db
         assert _run(RECENT, path, "--around", "m999").returncode == 1
@@ -239,6 +254,23 @@ class TestTimelineBudget:
             assert "--all-projects" in nxt[0]
             proc = _follow(nxt[0])
         assert len(seen) == 700 and len(set(seen)) == 700
+
+
+def test_timeline_cut_never_splits_sessions_that_start_together(db):
+    conn, path = db
+    for n in range(700):
+        _session(conn, n, ["hi"])
+    conn.execute("UPDATE branches SET started_at = '2026-01-01T00:00:' || printf('%02d', id / 12) || 'Z'")
+    conn.commit()
+    seen: list[str] = []
+    proc = _run(RECENT, path, "--timeline")
+    for _ in range(10):
+        seen.extend(re.findall(r"([0-9a-f]{8})-0000-4000", proc.stdout))
+        nxt = _printed_commands(proc.stdout)
+        if not nxt:
+            break
+        proc = _follow(nxt[0])
+    assert len(seen) == 700 and len(set(seen)) == 700
 
 
 class TestSearchPassages:
@@ -281,6 +313,14 @@ class TestSearchPassages:
         assert out["budget"]["reduced"] == "listed"
         assert len(out["sessions"]) + len(out["listed_sessions"]) == 50
         assert out["listed_sessions"] and out["sessions"]
+        assert out["has_more"] is True  # the limit was reached, wherever the sessions are shown
+        assert set(out["listed_sessions"][0]) == {"uuid", "started_at", "topic", "command"}
+        assert "pad" not in json.dumps(out["listed_sessions"])
+
+    def test_passage_over_one_huge_token_is_cut(self, memory_db):
+        _session(memory_db, 0, ["zebra " + "A" * 50_000])
+        (found,) = search_sessions(memory_db, "zebra", "fts5", 5, None, False, False, excerpts=True)
+        assert len(found["excerpts"][0]["text"]) < 1000
 
     def _two_dated(self, conn):
         _, old, old_ids = _session(conn, 1, ["zebra old"], day=1)

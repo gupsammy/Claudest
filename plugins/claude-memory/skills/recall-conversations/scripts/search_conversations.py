@@ -38,6 +38,7 @@ from memory_lib.embeddings import (
     vector_hits,
 )
 from memory_lib.budget import (
+    PASSAGE_MAX_CHARS,
     add_budget_args,
     budget_chars,
     neighbours,
@@ -137,7 +138,8 @@ def fetch_excerpts(
                 for role, ts, content, kind, mid in cursor.fetchall()]
 
     rows.sort(key=lambda r: r[1] or "")
-    return [{"id": mid, "role": role, "timestamp": ts, "text": text, "kind": kind}
+    return [{"id": mid, "role": role, "timestamp": ts, "kind": kind,
+             "text": text if len(text) <= PASSAGE_MAX_CHARS else text[:PASSAGE_MAX_CHARS] + "…"}
             for role, ts, text, kind, mid in rows]
 
 
@@ -500,9 +502,13 @@ def main():
                 "projects": scope.values if scope else None,
                 "auto_detected": auto_detected,
             },
-            "has_more": len(sessions) == limit,
+            "has_more": len(sessions) + len(listed) == limit,
             "budget": budget_meta,
-            "listed_sessions": listed,
+            "listed_sessions": [
+                {"uuid": s["uuid"], "started_at": s["started_at"], "topic": s.get("topic", ""),
+                 "command": zoom("recent_chats.py", "--session", s["uuid"][:8])}
+                for s in listed
+            ],
             **volume_flags(content_chars, args.summary),
         }
         if retrieval:

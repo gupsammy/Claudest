@@ -344,6 +344,13 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace)
         keep += 1
     if keep == len(rows):
         return None
+    # The next window starts strictly past the last row, so rows sharing its
+    # timestamp must not be split across the cut.
+    tied = keep
+    while tied > 1 and rows[tied - 1]["started_at"] == rows[keep]["started_at"]:
+        tied -= 1
+    if rows[tied - 1]["started_at"] != rows[keep]["started_at"]:
+        keep = tied
     left = len(rows) - keep
     del rows[keep:]
     return {"left": left, "command": next_window(rows[-1]["started_at"])}
@@ -355,8 +362,10 @@ def get_window(
 ) -> tuple[dict, str] | None:
     """One session holding the messages around message_id, plus a heading."""
     cursor = conn.cursor()
-    # Leave room for the header and the two zoom lines.
-    window = window_around(cursor, message_id, budget - 700 if budget else None,
+    # Leave room for the header and up to three zoom lines, measured on the longest.
+    overhead = 250 + 3 * len(zoom("recent_chats.py", "--around", f"m{message_id}", "--budget", "9999999"))
+    window = window_around(cursor, message_id,
+                           None if budget is None else max(budget - overhead, 1),
                            include_notifications, grow)
     if not window:
         return None
@@ -366,6 +375,10 @@ def get_window(
         JOIN projects p ON s.project_id = p.id WHERE b.id = ?
     """, (window["branch_id"],)).fetchone()
     commands = []
+    if window["clipped"]:
+        commands.append({"label": f"m{message_id} is clipped; read it whole",
+                         "command": zoom("recent_chats.py", "--around", f"m{message_id}",
+                                         "--budget", str(window["clipped"]))})
     if window["earlier"] is not None:
         commands.append({"label": "Earlier",
                          "command": zoom("recent_chats.py", "--until", f"m{window['earlier']}")})

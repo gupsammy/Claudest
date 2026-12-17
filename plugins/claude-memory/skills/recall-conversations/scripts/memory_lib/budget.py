@@ -31,6 +31,8 @@ DIGEST_TIGHT_SHARE_CHARS = 900
 OUTLINE_MAX_LINES = 40
 OUTLINE_LINE_CHARS = 100
 CONTEXT_CHARS = 300
+# A search passage is ~48 tokens, but one unbroken token (base64, minified JSON) can be any size.
+PASSAGE_MAX_CHARS = 800
 CLIPPED = "[… clipped]"
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent.parent
@@ -237,8 +239,10 @@ def window_around(
     grow: "both" spreads to either side, "forward" starts at the message,
     "back" ends at it, so successive windows meet without overlap.
 
-    Returns {uuid, branch_id, messages, earlier, later}; earlier/later are the
-    ids of the nearest messages left out on each side, or None at an end.
+    Returns {uuid, branch_id, messages, earlier, later, clipped}; earlier/later
+    are the ids of the nearest messages left out on each side, or None at an
+    end. A message larger than the whole budget is cut to it, and `clipped`
+    holds the budget in tokens that prints it whole.
     """
     row = cursor.execute("""
         SELECT b.id, s.uuid FROM branch_messages bm
@@ -284,7 +288,13 @@ def window_around(
          "content": COMPACTION_POINTER if kind == "compact_summary" and not include_notifications else content}
         for mid, role, content, ts, notif, kind in rows
     ]
+    clipped = None
+    if budget is not None and sizes[at] > budget:
+        anchor = next(m for m in messages if m["id"] == message_id)
+        anchor["content"] = clip(anchor["content"], budget)
+        clipped = tokens(sizes[at]) + 1000  # the message plus header and commands
     return {
+        "clipped": clipped,
         "uuid": uuid,
         "branch_id": branch_id,
         "messages": messages,

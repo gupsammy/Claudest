@@ -8,7 +8,7 @@
     {
       "name": "claude-memory",
       "description": "Searchable conversation memory with full-text search",
-      "version": "0.8.144",
+      "version": "0.8.145",
       "source": "./plugins/claude-memory"
     },
     {

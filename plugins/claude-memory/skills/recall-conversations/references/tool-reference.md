@@ -4,20 +4,20 @@
 
 ## Output budget
 
-Both scripts print at most about 8,000 tokens (`--budget N` changes the target; `--full` removes it). Size is the markdown rendering, chars / 4; JSON output is reduced the same way and reports `budget: {tokens, reduced}`. The budget is a target: with a small `--budget` and many sessions the one-line-per-session floor can pass it.
+Both scripts print at most about 8,000 tokens (`--budget N` changes the target; `--full`, or a budget of 0 or less, removes it). Size is the markdown rendering, chars / 4; JSON output is reduced the same way and reports `budget: {tokens, reduced}`. The budget is a target: with a small `--budget` and many sessions the one-line-per-session floor can pass it.
 
 | Asked for | When too large | `reduced` |
 |---|---|---|
 | Transcripts (`recent_chats.py`, `--session`) | One digest per session, each with an equal share: size, stored summary (clipped, marked `[… clipped]`), outline of typed turns with message ids if room is left, zoom commands. With many sessions a digest is its topic line and one command. | `digest` |
 | `--summary` | Same digests, asked for directly | `null` |
 | `--timeline` | Titles dropped, then the first rows that fit plus the command for the next window (JSON: `more: {left, command}`) | — |
-| Search passages | Neighbouring messages dropped (`no_context`), then one passage per session (`one_passage`), then the lowest-ranked sessions as one line each (`listed`; JSON `listed_sessions`) | as named |
+| Search passages | Neighbouring messages dropped (`no_context`), then one passage per session (`one_passage`), then the lowest-ranked sessions as one line each (`listed`; JSON `listed_sessions: [{uuid, started_at, topic, command}]`) | as named |
 
 Every reduced part prints a command that runs as pasted (absolute script path; `--db` repeated when one was given). Messages are addressed as `m<id>`, the database row id: it never changes, whatever a later sync adds to the session.
 
 | Command | Returns |
 |---|---|
-| `recent_chats.py --around mID` | Messages around `mID`, growing to both sides while the budget holds |
+| `recent_chats.py --around mID` | Messages around `mID`, growing to both sides while the budget holds. A message larger than the whole budget is clipped, with a command that prints it whole |
 | `recent_chats.py --from mID` / `--until mID` | A window starting / ending at `mID`. Windows end with `Earlier:` (`--until`) and `Later:` (`--from`) commands that chain with no gap or overlap |
 | `recent_chats.py --session ID` | The transcript if it fits, else its digest |
 | `recent_chats.py --session ID --full` | The whole transcript |
@@ -39,7 +39,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.p
 | `--before DATE`           | Sessions before this datetime (ISO)                                 |
 | `--after DATE`            | Sessions after this datetime (ISO)                                  |
 | `--verbose`, `-v`         | Include files_modified, commits, tool_counts                        |
-| `--summary`               | Emit per-session digests instead of transcripts. Skips the message fetch. |
+| `--summary`               | Emit per-session digests instead of transcripts. Reads message sizes and the first words of typed turns, not message bodies. |
 | `--budget N` / `--full`   | Output target in tokens (default 8000) / no budget. See Output budget.  |
 | `--around mID`, `--from mID`, `--until mID` | Window of one session around, from, or up to a message. Ignores scope, dates and `--limit`. Unknown id exits 1 (`message_not_found`), malformed exits 2. |
 | `--timeline`              | Compact index, one line per session: date, exchanges/tool calls, branch, project, uuid, title. No message bodies; ignores `--limit`, `--verbose`, `--summary`. No session cap: over the budget it prints the first window and the command for the next. JSON shape: `{"timeline": [...], "count", "more", "scope"}`. |
@@ -79,8 +79,8 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/search_convers
 | `--project NAME`          | Filter by project name(s), comma-separated. Default: auto-detected. |
 | `--all-projects`          | Widen scope to all projects (overrides auto-detect)                 |
 | `--verbose`, `-v`         | Include files_modified, commits                                     |
-| `--summary`               | Emit per-session digests (no outline) instead of passages. Skips the message fetch. |
-| `--excerpts`              | Passages without their neighbouring messages. Passages (default and here): up to 3 per session, ~48-token windows, hits in `**bold**`, conversation order, same index and stemming as the ranking. Cannot combine with `--summary`. JSON: each session carries `topic`, `zoom` and `excerpts: [{id, role, timestamp, text, before?, after?}]`; the envelope reports `total_excerpts`. |
+| `--summary`               | Emit per-session digests (no outline) instead of passages. Reads message sizes, not bodies. |
+| `--excerpts`              | Passages without their neighbouring messages. Passages (default and here): up to 3 per session, ~48-token windows cut at 800 characters, hits in `**bold**`, conversation order, same index and stemming as the ranking. Cannot combine with `--summary`. JSON: each session carries `topic`, `zoom` and `excerpts: [{id, role, timestamp, text, before?, after?}]`; the envelope reports `total_excerpts`. |
 | `--before DATE`, `--after DATE` | Only sessions started before / after this datetime (ISO). Applies to keyword and semantic matches. |
 | `--budget N` / `--full`   | Output target in tokens (default 8000) / whole transcripts with no budget. |
 | `--lexical`               | Keyword ranking only, even with semantic search on                  |

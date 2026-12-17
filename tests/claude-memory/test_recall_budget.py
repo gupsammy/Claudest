@@ -296,8 +296,22 @@ class TestTimelineBudget:
             if not out["more"]:
                 break
             assert out["more"]["full"] is False
-            proc = _follow(shlex.split(out["more"]["command"]), "--json")
+            proc = _follow(shlex.split(out["more"]["command"]))  # the command carries --json
         assert len(seen) == 700 and len(set(seen)) == 700
+
+    @pytest.mark.parametrize("fmt", [[], ["--json"]])
+    def test_fit_holds_whatever_the_length_of_the_database_path(self, tmp_path, fmt):
+        deep = tmp_path / ("d" * 120) / ("e" * 120)
+        deep.mkdir(parents=True)
+        path = deep / "conversations.db"
+        conn = sqlite3.connect(path)
+        conn.executescript(SCHEMA)
+        _migrate_columns(conn)
+        for n in range(700):
+            _session(conn, n, ["hi"], day=1 + n % 28)
+        conn.close()
+        out = _run(RECENT, path, "--timeline", *fmt).stdout
+        assert BUDGET_CHARS - 600 < len(out) <= BUDGET_CHARS  # full, never over
 
 
 def test_timeline_cut_never_splits_sessions_that_start_together(db):

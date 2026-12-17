@@ -10,10 +10,10 @@ Both scripts print at most about 8,000 tokens (`--budget N` changes the target; 
 |---|---|---|
 | Transcripts (`recent_chats.py`, `--session`) | One digest per session, each with an equal share: size, stored summary (clipped, marked `[… clipped]`), outline of typed turns with message ids if room is left, zoom commands. With many sessions a digest is its topic line and one command. | `digest` |
 | `--summary` | Same digests, asked for directly | `null` |
-| `--timeline` | Titles dropped, then the first rows that fit plus the command for the next window (JSON: `more: {left, command, full}`; rows are sized as the chosen format prints them, so a JSON window holds fewer). If the cut falls among sessions with no start time, the command is the same timeline with `--full` | — |
+| `--timeline` | Titles dropped, then the first rows that fit plus the command for the next window (JSON: `more: {left, command, full}`; the cut is fitted to the printed output, so a JSON window holds fewer rows). If the cut falls among sessions with no start time, the command is the same timeline with `--full` | — |
 | Search passages | Neighbouring messages dropped (`no_context`), then one passage per session (`one_passage`), then the lowest-ranked sessions as one line each (`listed`; JSON `listed_sessions: [{uuid, started_at, topic, command}]`) | as named |
 
-Every reduced part prints a command that runs as pasted (absolute script path; `--db` and a non-default `--budget` repeated). Messages are addressed as `m<id>`, the database row id: it never changes, whatever a later sync adds to the session.
+Every reduced part prints a command that runs as pasted (absolute script path; `--db`, a non-default `--budget` and `--json` repeated). Messages are addressed as `m<id>`, the database row id: it never changes, whatever a later sync adds to the session.
 
 | Command | Returns |
 |---|---|

@@ -313,24 +313,22 @@ def format_timeline_markdown(rows: list[dict], more: dict | None = None) -> str:
     return "\n".join(lines)
 
 
-def fit_timeline(
-    rows: list[dict], budget: int | None, args: argparse.Namespace, fmt: str = "markdown",
-) -> dict | None:
+def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace, render) -> dict | None:
     """Shrink the timeline in place to the budget: titles go first, then the
     rows that do not fit. Returns {left, command, full} for the rows cut, else None.
 
-    Rows are sized as `fmt` prints them: a JSON row is several times a markdown one.
+    render(rows, more) is the text that will be printed. Every candidate cut is
+    measured on it, so the fit holds for any format, path length or flag set.
     """
-    def row_size(r: dict) -> int:
-        if fmt == "json":
-            text = json.dumps(r, indent=2)
-            return len(text) + 4 * (text.count("\n") + 1) + 2  # nesting indent and separator
-        return len(_timeline_row(r)) + 1
+    def fits(shown: list[dict], more: dict | None) -> bool:
+        return len(render(shown, more)) + 1 <= budget
 
-    if budget is None or 200 + sum(row_size(r) for r in rows) <= budget:
+    if budget is None or fits(rows, None):
         return None
     for r in rows:
         r["title"] = ""
+    if fits(rows, None):
+        return None
 
     def next_window(last: str | None) -> str:
         """The command for the rows past `last`; with no `last`, this same timeline in full."""
@@ -352,28 +350,31 @@ def fit_timeline(
             parts += ["--cwd", shlex.quote(args.cwd)]
         return zoom("recent_chats.py", *parts)
 
-    # Heading and continuation line, measured with a stand-in timestamp.
-    used, keep = 100 + len(next_window(rows[0]["started_at"] or "")), 0
-    for r in rows:
-        used += row_size(r)
-        if used > budget and keep:
-            break
-        keep += 1
-    if keep == len(rows):
-        return None
-    # The next window starts strictly past the last row, so rows sharing its
-    # timestamp must not be split across the cut.
-    tied = keep
-    while tied > 1 and rows[tied - 1]["started_at"] == rows[keep]["started_at"]:
-        tied -= 1
-    if rows[tied - 1]["started_at"] != rows[keep]["started_at"]:
-        keep = tied
-    left = len(rows) - keep
+    def cut_at(keep: int) -> tuple[int, dict]:
+        """A cut after `keep` rows, moved back so rows sharing a start time stay
+        together: the next window starts strictly past the last row shown."""
+        tied = keep
+        while tied > 1 and rows[tied - 1]["started_at"] == rows[keep]["started_at"]:
+            tied -= 1
+        if rows[tied - 1]["started_at"] != rows[keep]["started_at"]:
+            keep = tied
+        # With no timestamp to continue from (the cut falls among undated
+        # sessions) the command is this same timeline in full.
+        last = rows[keep - 1]["started_at"]
+        return keep, {"left": len(rows) - keep, "command": next_window(last), "full": not last}
+
+    # The largest cut whose printed page fits; one row is the floor.
+    low, high = 1, len(rows) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        keep, more = cut_at(middle)
+        if fits(rows[:keep], more):
+            low = middle
+        else:
+            high = middle - 1
+    keep, more = cut_at(low)
     del rows[keep:]
-    # With no timestamp to continue from (the cut falls among undated sessions)
-    # the command is this same timeline in full.
-    last = rows[-1]["started_at"]
-    return {"left": left, "command": next_window(last), "full": not last}
+    return more
 
 
 def get_window(
@@ -482,22 +483,25 @@ def main():
         try:
             scope, auto_detected = resolve_scope(args, conn, fmt)
             rows = get_timeline(conn, args.sort_order, args.before, args.after, scope)
-            more = fit_timeline(rows, budget, args, fmt)
+
+            def render(shown: list[dict], more: dict | None) -> str:
+                if fmt != "json":
+                    return format_timeline_markdown(shown, more)
+                return json.dumps({
+                    "timeline": shown,
+                    "count": len(shown),
+                    "more": more,
+                    "scope": {"projects": scope.values if scope else None,
+                              "auto_detected": auto_detected},
+                }, indent=2)
+
+            more = fit_timeline(rows, budget, args, render)
         except Exception as e:
             emit_error("query_failed", str(e), None, fmt)
             sys.exit(1)
         finally:
             conn.close()
-        if fmt == "json":
-            print(json.dumps({
-                "timeline": rows,
-                "count": len(rows),
-                "more": more,
-                "scope": {"projects": scope.values if scope else None,
-                          "auto_detected": auto_detected},
-            }, indent=2))
-        else:
-            print(format_timeline_markdown(rows, more))
+        print(render(rows, more))
         return
 
     limit = validate_limit(args, fmt)

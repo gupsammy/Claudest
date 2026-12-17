@@ -57,10 +57,12 @@ def add_budget_args(parser: argparse.ArgumentParser) -> None:
 def budget_chars(args: argparse.Namespace) -> Optional[int]:
     """The budget in characters, or None when there is none.
 
-    Also notes a non-default --db and --budget, so the printed commands read the
-    same database at the same size.
+    Also notes a non-default --db, --budget and JSON output, so the printed
+    commands read the same database at the same size in the same format.
     """
     _carry[:] = ["--db", shlex.quote(str(args.db))] if Path(args.db) != DEFAULT_DB_PATH else []
+    if getattr(args, "json", False) or args.format == "json":
+        _carry.append("--json")
     _carry_budget[:] = (["--budget", str(args.budget)]
                         if not args.full and 0 < args.budget != DEFAULT_BUDGET_TOKENS else [])
     if args.full or args.budget <= 0:

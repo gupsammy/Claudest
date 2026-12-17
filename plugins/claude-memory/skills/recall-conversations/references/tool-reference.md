@@ -2,9 +2,29 @@
 
 `recent_chats.py` and `search_conversations.py` share a common flag taxonomy. Default scope: **current project, auto-detected from CWD**. Use `--project NAME[,NAME]` to override, or `--all-projects` to widen scope.
 
+## Output budget
+
+Both scripts print at most about 8,000 tokens (`--budget N` changes the target; `--full`, or a budget of 0 or less, removes it). Size is the markdown rendering, chars / 4; JSON output is reduced the same way and reports `budget: {tokens, reduced}`. The budget is a target: with a small `--budget` and many sessions the one-line-per-session floor can pass it.
+
+| Asked for | When too large | `reduced` |
+|---|---|---|
+| Transcripts (`recent_chats.py`, `--session`) | One digest per session, each with an equal share: size, stored summary (clipped, marked `[… clipped]`), outline of typed turns with message ids if room is left, zoom commands. With many sessions a digest is its topic line and one command. | `digest` |
+| `--summary` | Same digests, asked for directly | `null` |
+| `--timeline` | Titles dropped, then the first rows that fit plus the command for the next window (JSON: `more: {left, command, full}`; the cut is fitted to the printed output, so a JSON window holds fewer rows). If the cut falls among sessions with no start time, the command is the same timeline with `--full` | — |
+| Search passages | Neighbouring messages dropped (`no_context`), then one passage per session (`one_passage`), then the lowest-ranked sessions as one line each (`listed`; JSON `listed_sessions: [{uuid, started_at, topic, command}]`) | as named |
+
+Every reduced part prints a command that runs as pasted (absolute script path; `--db`, a non-default `--budget` and `--json` repeated). Messages are addressed as `m<id>`, the database row id: it never changes, whatever a later sync adds to the session.
+
+| Command | Returns |
+|---|---|
+| `recent_chats.py --around mID` | Messages around `mID`, growing to both sides while the budget holds. A message larger than the whole budget is clipped, with a command that prints it whole |
+| `recent_chats.py --from mID` / `--until mID` | A window starting / ending at `mID`. Windows end with `Earlier:` (`--until`) and `Later:` (`--from`) commands that chain with no gap or overlap |
+| `recent_chats.py --session ID` | The transcript if it fits, else its digest |
+| `recent_chats.py --session ID --full` | The whole transcript |
+
 ## recent_chats.py
 
-Retrieve recent conversation sessions with all messages.
+Retrieve recent conversation sessions: transcripts when they fit the budget, digests otherwise.
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.py --limit 5
@@ -16,11 +36,13 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.p
 | `--project NAME`          | Filter by project name(s), comma-separated. Default: auto-detected. |
 | `--all-projects`          | Widen scope to all projects (overrides auto-detect)                 |
 | `--sort-order desc\|asc`  | Sort order (default: desc)                                          |
-| `--before DATE`           | Sessions before this datetime (ISO)                                 |
+| `--before DATE`           | Sessions before this datetime (ISO). Under `--timeline` a session with no start time counts as the earliest, so any `--before` includes it. |
 | `--after DATE`            | Sessions after this datetime (ISO)                                  |
 | `--verbose`, `-v`         | Include files_modified, commits, tool_counts                        |
-| `--summary`               | Emit precomputed per-session digests instead of full content (~3× smaller, single-pass). Skips the message fetch. |
-| `--timeline`              | Compact index, one line per session: date, exchanges/tool calls, branch, project, uuid, title. No message bodies; ignores `--limit`, `--verbose`, `--summary`. Uncapped, so a long-lived project returns hundreds of lines — window with `--after`. JSON shape: `{"timeline": [...], "count", "scope"}`. |
+| `--summary`               | Emit per-session digests instead of transcripts. Reads message sizes and the first words of typed turns, not message bodies. |
+| `--budget N` / `--full`   | Output target in tokens (default 8000) / no budget. See Output budget.  |
+| `--around mID`, `--from mID`, `--until mID` | Window of one session around, from, or up to a message. Ignores scope, dates and `--limit`. Unknown id exits 1 (`message_not_found`), malformed exits 2. |
+| `--timeline`              | Compact index, one line per session: date, exchanges/tool calls, branch, project, uuid, title. No message bodies; ignores `--limit`, `--verbose`, `--summary`. No session cap: over the budget it prints the first window and the command for the next. JSON shape: `{"timeline": [...], "count", "more", "scope"}`. |
 | `--session ID[,ID]`       | Fetch sessions by uuid or 8+ char hex prefix (markdown output prints 8). Ignores project scope, `--before`/`--after`, and `--limit`; composes with `--verbose`, `--summary`, `--json`. A prefix matching nothing prints a warning to stderr. Cannot combine with `--timeline`. |
 | `--format markdown\|json` | Output format (default: markdown)                                   |
 | `--json`                  | Alias for `--format json`                                           |
@@ -34,7 +56,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.p
 
 Use `--verbose` for lenses that need file/commit context (restore-context, review-process, run-retro).
 
-Use `--summary` for broad/multi-session lenses (run-retro, find-gaps, find-antipatterns, extract-decisions) or `--all-projects` scope to keep context small. When retrieved content exceeds the volume budget, markdown mode prints an `INFO: …` signal to stderr and JSON mode adds three keys to `meta`: `content_chars`, `summary_suggested` (large full-content pull — switch to `--summary`), and `fanout_suggested` (large even after `--summary` — escalate to per-project subagent fan-out).
+Use `--summary` for broad/multi-session lenses (run-retro, find-gaps, find-antipatterns, extract-decisions). Under `--full`, output above 50,000 characters prints an `INFO: …` signal to stderr; JSON meta always carries `content_chars`, `summary_suggested` and `fanout_suggested`, which only turn true for such unbudgeted pulls. When `--verbose` file, commit and tool lists alone would take half the budget they are dropped with a stderr warning.
 
 `--summary` composes with `--verbose`: you still get the files-modified / commits / tool-counts metadata header, only the conversation body is replaced by the precomputed summary. In JSON, summary mode reports `total_summaries` instead of `total_messages`.
 
@@ -42,9 +64,9 @@ Use `--summary` for broad/multi-session lenses (run-retro, find-gaps, find-antip
 
 Search for sessions containing keywords using full-text search (FTS5/FTS4/LIKE cascade).
 
-Matching: the query is split on whitespace and FTS special characters are removed from each term. FTS5 OR-joins the terms and ranks by BM25; FTS4 OR-joins and orders by recency; the LIKE fallback requires every term and orders by recency. Each hit returns the whole session by default, its summary with `--summary`, or its matching passages with `--excerpts`.
+Matching: the query is split on whitespace and FTS special characters are removed from each term. FTS5 OR-joins the terms and ranks by BM25; FTS4 OR-joins and orders by recency; the LIKE fallback requires every term and orders by recency. Each matching session returns its passages with the message before and after each (default), the passages alone with `--excerpts`, its digest with `--summary`, or its whole transcript with `--full`.
 
-With `semantic_search` on in `config.json`, the keyword ranking is fused (reciprocal rank) with a ranking by embedding similarity of each exchange, so paraphrases match. A session found only by meaning has no keyword passage; under `--excerpts` it shows the message that matched. Exchanges below `semantic_min_score` (0.70, calibrated for the default model) never rank, so no result means no close match, not a missing index. Ollama down → keyword results plus a stderr warning.
+With `semantic_search` on in `config.json`, the keyword ranking is fused (reciprocal rank) with a ranking by embedding similarity of each exchange, so paraphrases match. A session found only by meaning has no keyword passage; it shows the message that matched. Exchanges below `semantic_min_score` (0.70, calibrated for the default model) never rank, so no result means no close match, not a missing index. Ollama down → keyword results plus a stderr warning.
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/search_conversations.py --query "keyword"
@@ -57,8 +79,10 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/search_convers
 | `--project NAME`          | Filter by project name(s), comma-separated. Default: auto-detected. |
 | `--all-projects`          | Widen scope to all projects (overrides auto-detect)                 |
 | `--verbose`, `-v`         | Include files_modified, commits                                     |
-| `--summary`               | Emit precomputed per-session digests instead of full content (~3× smaller, single-pass). Skips the message fetch. |
-| `--excerpts`              | Emit up to 3 matching passages per session (~48-token windows, hits in `**bold**`, conversation order) instead of full content. Same index and stemming as the ranking. Cannot combine with `--summary`. JSON: each session carries `excerpts: [{role, timestamp, text}]`; the envelope reports `total_excerpts`. |
+| `--summary`               | Emit per-session digests (no outline) instead of passages. Reads message sizes, not bodies. |
+| `--excerpts`              | Passages without their neighbouring messages. Passages (default and here): up to 3 per session, ~48-token windows cut at 800 characters, hits in `**bold**`, conversation order, same index and stemming as the ranking. Cannot combine with `--summary`. JSON: each session carries `topic`, `zoom` and `excerpts: [{id, role, timestamp, text, before?, after?}]`; the envelope reports `total_excerpts`. |
+| `--before DATE`, `--after DATE` | Only sessions started before / after this datetime (ISO). Applies to keyword and semantic matches. |
+| `--budget N` / `--full`   | Output target in tokens (default 8000) / whole transcripts with no budget. |
 | `--lexical`               | Keyword ranking only, even with semantic search on                  |
 | `--format markdown\|json` | Output format (default: markdown)                                   |
 | `--json`                  | Alias for `--format json`                                           |
@@ -89,17 +113,43 @@ Each row: name, path, key (transcript-directory name), session count, first and 
 
 ### Markdown (default)
 
-Token-efficient session digests:
+A transcript, and a digest of a session too large to print:
 
 ```
 ## myproject | 2026-02-01 10:00
-Session: abc123
+Session: abc12345
 
 ### Conversation
 
 **User:** ...
 **Assistant:** ...
 ```
+
+```
+## myproject | 2026-02-01 10:00
+Session: abc12345  (412 messages, ~29000 tokens)
+
+### Summary
+...
+### Typed turns
+- m148201  02-01 10:00  first words of the turn…
+
+Read around a turn: `python3 /…/recent_chats.py --around m148201`
+Read it all (~29000 tokens): `python3 /…/recent_chats.py --session abc12345 --full`
+```
+
+A search hit: `> ` lines are the messages before and after the passage.
+
+```
+> User: ...
+**m148212 · Assistant** (2026-02-01 10:04): …the **matching** passage…
+> User: ...
+
+Read around a hit: `python3 /…/recent_chats.py --around m148212`
+Whole session (~29000 tokens): `python3 /…/recent_chats.py --session abc12345`
+```
+
+JSON carries the same data: digests have `size`, `summary`, `outline`, `zoom: [{label, command}]`; transcript and window messages carry `id`.
 
 ### JSON (--json or --format json)
 
@@ -132,6 +182,7 @@ Common error codes:
 - `db_not_found` — database file missing; hint suggests checking `~/.claude-memory/`
 - `invalid_limit` — `--limit` outside [1, 50]
 - `invalid_session` — a `--session` entry is not 8+ hex/dash characters
+- `invalid_message_id`, `message_not_found` — bad or unknown id for `--around`/`--from`/`--until`
 - `query_failed` — runtime error during DB query
 
 In markdown mode, errors are plain text: `Error: <message>` followed by `Hint: <command>`.

@@ -39,16 +39,16 @@ def fetch_transcript(cursor, branch_db_id: int, include_notifications: bool) -> 
 
     clause = "" if include_notifications else f"AND {transcript_sql()}"
     cursor.execute(f"""
-        SELECT m.role, m.content, m.timestamp, COALESCE(m.is_notification, 0), m.kind
+        SELECT m.role, m.content, m.timestamp, COALESCE(m.is_notification, 0), m.kind, m.id
         FROM branch_messages bm
         JOIN messages m ON bm.message_id = m.id
         WHERE bm.branch_id = ? {clause}
         ORDER BY m.timestamp ASC, m.id ASC
     """, (branch_db_id,))
     return [
-        {"role": r, "timestamp": t, "is_notification": notif, "kind": kind,
+        {"id": mid, "role": r, "timestamp": t, "is_notification": notif, "kind": kind,
          "content": COMPACTION_POINTER if kind == "compact_summary" and not include_notifications else c}
-        for r, c, t, notif, kind in cursor.fetchall()
+        for r, c, t, notif, kind, mid in cursor.fetchall()
     ]
 
 
@@ -151,6 +151,31 @@ def extract_project_name(path: str) -> str:
     return Path(path).name
 
 
+def summary_topic(context_summary: Optional[str]) -> str:
+    """Pull the topic out of a rendered summary; its first line is only a date header."""
+    for line in (context_summary or "").splitlines():
+        if line.startswith("**Topic:**"):
+            return line[len("**Topic:**"):].split(" | **Status:**")[0].strip()
+    return ""
+
+
+def _zoom_lines(session: dict) -> list[str]:
+    return [f"{c['label']}: `{c['command']}`" for c in session.get("zoom", [])]
+
+
+def _excerpt_lines(ex: dict) -> list[str]:
+    """One search hit: the message before it, the passage with its address, the one after."""
+    lines = []
+    if ex.get("before"):
+        lines.append(f"> {role_label(ex['before'])}: {ex['before']['text']}")
+    address = f"m{ex['id']} · " if ex.get("id") is not None else ""
+    lines.append(f"**{address}{role_label(ex)}** ({format_time_full(ex.get('timestamp'))}): {ex['text']}")
+    if ex.get("after"):
+        lines.append(f"> {role_label(ex['after'])}: {ex['after']['text']}")
+    lines.append("")
+    return lines
+
+
 def format_markdown_session(session: dict, verbose: bool = False) -> str:
     """Format a single session as markdown."""
     lines = []
@@ -158,7 +183,11 @@ def format_markdown_session(session: dict, verbose: bool = False) -> str:
     started = format_time_full(session.get("started_at"))
     project = session.get("project", "Unknown")
     lines.append(f"## {project} | {started}")
-    lines.append(f"Session: {session.get('uuid', 'unknown')[:8]}")
+    size = session.get("size")
+    size_note = f"  ({size['messages']} messages, ~{size['tokens']} tokens)" if size else ""
+    lines.append(f"Session: {session.get('uuid', 'unknown')[:8]}{size_note}")
+    if session.get("topic"):
+        lines.append(f"Topic: {session['topic']}")
 
     if session.get("git_branch"):
         lines.append(f"Branch: {session['git_branch']}")
@@ -190,14 +219,22 @@ def format_markdown_session(session: dict, verbose: bool = False) -> str:
         summ = (session.get("summary") or "").strip()
         uuid_prefix = session.get("uuid", "")[:8]
         lines.append(summ if summ else f"_(summary unavailable — fetch full text with --session {uuid_prefix})_")
+        if session.get("outline"):
+            lines.append("\n### Typed turns\n")
+            lines.extend(f"- m{t['id']}  {format_time(t['timestamp'], '%m-%d %H:%M')}  {t['text']}"
+                         for t in session["outline"])
+        if session.get("zoom"):
+            lines.append("")
+            lines.extend(_zoom_lines(session))
         lines.append("\n---\n")
         return "\n".join(lines)
 
     if session.get("excerpts") is not None:
         lines.append("\n### Excerpts\n")
         for ex in session["excerpts"]:
-            lines.append(f"**{role_label(ex)}** ({format_time_full(ex.get('timestamp'))}): {ex['text']}\n")
-        lines.append("---\n")
+            lines.extend(_excerpt_lines(ex))
+        lines.extend(_zoom_lines(session))
+        lines.append("\n---\n" if session.get("zoom") else "---\n")
         return "\n".join(lines)
 
     lines.append("\n### Conversation\n")
@@ -208,6 +245,9 @@ def format_markdown_session(session: dict, verbose: bool = False) -> str:
             continue
         lines.append(f"**{role_label(msg)}:** {msg['content']}\n")
 
+    if session.get("zoom"):
+        lines.extend(_zoom_lines(session))
+        lines.append("")
     lines.append("---\n")
     return "\n".join(lines)
 

@@ -29,9 +29,11 @@ Weave these into conversation at natural moments — after results land, when co
 
 Three scripts read the memory database. Run each as `python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/<script> <flags>`:
 
-- `recent_chats.py` — sessions by recency, optionally windowed with `--after`/`--before`. `--timeline` instead returns a compact, uncapped index (one line per session: date, size, branch, uuid, title) with no message bodies. `--session UUID[,UUID]` fetches named sessions by uuid or 8+ character prefix, as printed by the timeline and search output.
-- `search_conversations.py` — keyword search. Terms are OR-joined and BM25-ranked, so each term widens the match and rare terms weigh more. Returns whole sessions; `--excerpts` returns only the matching passages (up to 3 per session). When JSON meta says `retrieval: hybrid`, meaning-based matches are fused in, so paraphrases are found too; `--lexical` forces keywords only.
+- `recent_chats.py` — sessions by recency, optionally windowed with `--after`/`--before`. `--timeline` instead returns a compact index (one line per session: date, size, branch, uuid, title) with no message bodies. `--session UUID[,UUID]` fetches named sessions by uuid or 8+ character prefix. `--around mID` reads the messages around one message.
+- `search_conversations.py` — keyword search. Terms are OR-joined and BM25-ranked, so each term widens the match and rare terms weigh more. Returns up to 3 matching passages per session, each with its message id (`m148212`) and the message before and after it. `--after`/`--before` window the session date. When JSON meta says `retrieval: hybrid`, meaning-based matches are fused in, so paraphrases are found too; `--lexical` forces keywords only.
 - `list_projects.py` — project names mapped to paths, session counts, and date spans. One name can cover many paths, and `--project NAME` merges all of them; when the user names a project, run `list_projects.py --match NAME` first.
+
+Every command prints at most about 8,000 tokens. Larger output comes back smaller (transcripts as per-session digests, a long timeline as its first window), and each reduced part prints the exact command that opens it. Run those commands as printed; to read around another hit, put its `m` id in the same `--around` command. `--full` lifts the budget: use it only for one session you must read whole, or inside a subagent.
 
 Full flag catalog and output contracts: `references/tool-reference.md`.
 
@@ -45,8 +47,8 @@ Each user intent maps to a lens. Recipes default to the **current project** — 
 
 | User Says | Lens | Recipe |
 |-----------|------|--------|
-| "where were we", "recap", "continue" | restore-context | `recent_chats.py --limit 5 --verbose` |
-| "what did we decide about X", "when did we fix Y" | specific-lookup | `search_conversations.py --query "<terms>" --excerpts`, then `recent_chats.py --session <id>` for the one session whose passage answers it |
+| "where were we", "recap", "continue" | restore-context | `recent_chats.py --limit 5 --verbose`, then the printed command for the session being continued |
+| "what did we decide about X", "when did we fix Y" | specific-lookup | `search_conversations.py --query "<terms>"`, then the `--around` command printed under the hit that answers it |
 | "what I learned", "reflect on what I've learned" | extract-learnings | `recent_chats.py --limit 20` |
 | "gaps", "where I'm struggling" | find-gaps | `search_conversations.py --query "confused stuck struggling unclear" --summary` |
 | "mentor me", "review my process" | review-process | `recent_chats.py --limit 20 --verbose` |
@@ -67,15 +69,16 @@ The recipe gets you the data. The lens tells you what to *look for* — for inst
 - Retrieve more sessions: bump `--limit` (1-50 for both scripts; default 5)
 - Search supplementary terms (per-lens patterns in `references/lenses.md`)
 - Widen scope: append `--all-projects` to look across projects
-- Reconstruct a long arc: `recent_chats.py --timeline --sort-order asc` lists every session; pick the sessions that matter, then pull them with `--session`
+- Read further in a session: a window from `--around` ends with `Earlier:` and `Later:` commands for the adjoining windows
+- Narrow a search by date: `--after 2026-12-01 --before 2026-12-15`
+- Reconstruct a long arc: `recent_chats.py --timeline --sort-order asc` lists sessions and prints the command for the next window; pick the sessions that matter, then pull them with `--session`
 - Two rounds of deepening with no new signal → synthesize from what you have rather than thrashing further
 
-### 4. Manage volume on broad queries (high blast radius)
+### 4. Read whole sessions only when the lens needs them
 
-The scripts emit full transcripts, so broad/multi-session lenses can flood context. Defend in two tiers — never trigger on session count alone; continuation-restore and specific-lookup lenses stay in-thread regardless of how many sessions match (the answer is small):
+The budget keeps every call small, so volume needs no flags. A digest answers "what happened"; exact wording needs the transcript. Zoom into the few sessions that matter with the printed commands — never trigger on session count alone.
 
-1. `--summary` — the broad recipes above already pass it; add it to any other `--all-projects` or multi-week pull. It emits precomputed per-session digests instead of full content (~3× smaller). A large full-content pull sets `summary_suggested` (JSON meta) or prints an `INFO:` line on stderr. Leave it off for restore-context and specific lookups — they need exact text, which `--excerpts` and `--session` deliver in small pieces.
-2. Fan out — only when even `--summary` output is still too big: `fanout_suggested` is true in JSON meta (or the stderr `INFO:` line recommends fanning out). Spawn one `Agent` per project (`subagent_type: general-purpose`, `model: sonnet`), each running the recipe scoped to its own project and returning a structured digest; then reduce. Shard by project, never by arbitrary session count — count-based splits sever a decision or antipattern thread across agents, and per-project shards preserve cross-session dedup within each mind.
+Fan out only when the lens needs many sessions read whole (a retro over weeks, antipatterns across projects): spawn one `Agent` per project (`subagent_type: general-purpose`, `model: sonnet`), each running the recipe scoped to its own project, reading its sessions with `--session <id> --full`, and returning a structured digest; then reduce. Shard by project, never by arbitrary session count — count-based splits sever a decision or antipattern thread across agents, and per-project shards preserve cross-session dedup within each mind.
 
 ---
 

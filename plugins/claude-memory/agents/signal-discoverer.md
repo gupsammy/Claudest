@@ -23,7 +23,8 @@ Your caller provides you with existing memory summaries, so you can avoid duplic
 ## Process
 
 1. Run the recall script to retrieve recent sessions:
-   `python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.py --limit 10 --verbose`
+   `python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.py --limit 10 --verbose --full`
+   `--full` returns whole transcripts; without it large output comes back as digests.
    The script scopes to the current project from the working directory, worktree sessions included.
 
 2. Analyze each session for high-signal content. Look specifically for:

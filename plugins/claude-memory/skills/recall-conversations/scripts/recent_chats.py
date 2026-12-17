@@ -16,6 +16,7 @@ import re
 import shlex
 import sqlite3
 import sys
+from typing import Callable
 
 from memory_lib.cli_common import (
     ScopeFilter,
@@ -26,6 +27,7 @@ from memory_lib.cli_common import (
     open_db_or_exit,
     resolve_format,
     resolve_scope,
+    safe_stdout,
     validate_limit,
     volume_flags,
 )
@@ -66,7 +68,7 @@ def parse_session_prefixes(raw: str, fmt: str) -> list[str]:
 EXAMPLES = """
 EXAMPLES
   Last 5 sessions in current project (auto-detected). Output over the budget
-  (8000 tokens) comes back as digests, each with the commands to read more:
+  (6500 tokens) comes back as digests, each with the commands to read more:
     recent_chats.py --limit 5 --verbose
 
   Read around one message (ids are printed by digests and search hits):
@@ -380,15 +382,39 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace,
 
 def get_window(
     conn: sqlite3.Connection, message_id: int, budget: int | None,
-    include_notifications: bool, grow: str,
+    include_notifications: bool, grow: str, render: Callable[[dict, str], str],
 ) -> tuple[dict, str] | None:
-    """One session holding the messages around message_id, plus a heading."""
-    cursor = conn.cursor()
+    """One session holding the messages around message_id, plus a heading.
+
+    render(session, heading) is the page as printed. Each message prints more
+    than its body (a header, JSON keys), so that cost is measured on the page
+    and charged per message until the page fits. Charging it per message drops
+    neighbours first; the anchor is clipped only when it cannot fit alone.
+    """
     # Leave room for the header and up to three zoom lines, measured on the longest.
-    overhead = 250 + 3 * len(zoom("recent_chats.py", "--around", f"m{message_id}", "--budget", "9999999"))
-    window = window_around(cursor, message_id,
-                           None if budget is None else max(budget - overhead, 1),
-                           include_notifications, grow)
+    room = None if budget is None else max(budget - 250 - 3 * len(
+        zoom("recent_chats.py", "--around", f"m{message_id}", "--budget", "9999999")), 1)
+    per_message = 0
+    while True:
+        found = _window_page(conn, message_id, room, include_notifications, grow, per_message)
+        if not found or budget is None:
+            return found
+        page = len(render(*found)) + 1
+        if page <= budget or per_message >= room:
+            return found
+        shown = found[0]["messages"]
+        # What this page spends per message beyond bodies and the reserved room.
+        # Charging only the overflow moves in steps too small to drop a message.
+        measured = -(-(page - (budget - room) - sum(len(m["content"]) for m in shown)) // len(shown))
+        per_message = max(per_message + -(-(page - budget) // len(shown)), measured)
+
+
+def _window_page(
+    conn: sqlite3.Connection, message_id: int, room: int | None,
+    include_notifications: bool, grow: str, per_message: int,
+) -> tuple[dict, str] | None:
+    cursor = conn.cursor()
+    window = window_around(cursor, message_id, room, include_notifications, grow, per_message)
     if not window:
         return None
     project, started_at, ended_at, git_branch = cursor.execute("""
@@ -417,6 +443,7 @@ def get_window(
 
 
 def main():
+    safe_stdout()
     parser = argparse.ArgumentParser(
         description="Retrieve recent conversation sessions (defaults to current project).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -460,9 +487,14 @@ def main():
             emit_error("invalid_message_id", f"expected a message id like m148212, got {raw!r}",
                        "--around m148212  (ids are printed by digests and search hits)", fmt)
             sys.exit(2)
+        def render(session: dict, heading: str) -> str:
+            if fmt == "json":
+                return format_json_sessions([session], {"budget": budget_meta})
+            return heading + "\n" + format_markdown_session(session, verbose=False)
+
         conn = open_db_or_exit(args.db, fmt)
         try:
-            found = get_window(conn, message_id, budget, args.include_notifications, grow)
+            found = get_window(conn, message_id, budget, args.include_notifications, grow, render)
         except Exception as e:
             emit_error("query_failed", str(e), None, fmt)
             sys.exit(1)
@@ -471,12 +503,7 @@ def main():
         if not found:
             emit_error("message_not_found", f"no message m{message_id}", None, fmt)
             sys.exit(1)
-        session, heading = found
-        if fmt == "json":
-            print(format_json_sessions([session], {"budget": budget_meta}))
-        else:
-            print(heading)
-            print(format_markdown_session(session, verbose=False))
+        print(render(*found))
         return
 
     if args.timeline:
@@ -494,7 +521,7 @@ def main():
                     "more": more,
                     "scope": {"projects": scope.values if scope else None,
                               "auto_detected": auto_detected},
-                }, indent=2)
+                }, indent=2, ensure_ascii=False)
 
             more = fit_timeline(rows, budget, args, render)
         except Exception as e:

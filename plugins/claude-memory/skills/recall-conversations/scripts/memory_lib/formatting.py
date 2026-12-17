@@ -269,4 +269,5 @@ def format_json_sessions(sessions: list[dict], extra: Optional[dict] = None) -> 
         output["total_messages"] = sum(len(s.get("messages", [])) for s in sessions)
     if extra:
         output.update(extra)
-    return json.dumps(output, indent=2)
+    # Escaped, a non-ASCII character prints as six; that would spend the budget on escapes.
+    return json.dumps(output, indent=2, ensure_ascii=False)

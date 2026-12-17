@@ -13,6 +13,7 @@ Coverage:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sqlite3
@@ -184,6 +185,60 @@ class TestWindows:
         assert ids[20] in got and got[0] < ids[20] < got[-1]
         assert got == ids[ids.index(got[0]):ids.index(got[-1]) + 1]  # contiguous
         assert len(got) >= 5
+
+    @pytest.mark.parametrize("fmt", [(), ("--json",)])
+    def test_a_window_of_many_short_messages_fits_the_budget(self, db, fmt):
+        """Per-message headers outweigh short bodies, so the page is what must fit."""
+        conn, path = db
+        _, _, ids = _session(conn, 0, _bodies("s0", 2000, 20))
+        proc = _run(RECENT, path, "--around", f"m{ids[1000]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert len(proc.stdout) <= BUDGET_CHARS
+        assert len(re.findall(r"s0-\d{3}", proc.stdout)) >= 100  # still a real window
+
+    @pytest.mark.parametrize("fmt,anchor,count,size", [
+        ((), 18000, 3000, 1), (("--json",), 15000, 400, 20), (("--json",), 6000, 400, 20),
+    ])
+    def test_short_neighbours_never_clip_an_anchor_that_fits(self, db, fmt, anchor, count, size):
+        """Neighbours are dropped to fit the page; the anchor stays whole and keeps company."""
+        conn, path = db
+        bodies = _bodies("s0", count, size)
+        bodies[count // 2] = "ANCHOR " + "y" * anchor
+        _, _, ids = _session(conn, 0, bodies)
+        proc = _run(RECENT, path, "--around", f"m{ids[count // 2]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert len(proc.stdout) <= BUDGET_CHARS
+        assert "y" * anchor in proc.stdout and "is clipped" not in proc.stdout
+        assert len(re.findall(r"s0-\d{3}", proc.stdout)) >= 10
+        assert len(proc.stdout) >= BUDGET_CHARS * 0.8  # the shrink does not overshoot
+
+    @pytest.mark.parametrize("fmt,count,size,anchor", [
+        (("--json",), 128, 1, 0), (("--json",), 50, 15, 15000), ((), 1700, 1, 0),
+    ])
+    def test_a_page_just_over_the_budget_is_still_cut_to_fit(self, db, fmt, count, size, anchor):
+        """Bodies far below the budget, page just above it: small steps must not run out."""
+        conn, path = db
+        bodies = ["x" * size] * count
+        if anchor:
+            bodies[count // 2] = "y" * anchor
+        _, _, ids = _session(conn, 0, bodies)
+        proc = _run(RECENT, path, "--around", f"m{ids[count // 2]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert BUDGET_CHARS * 0.8 <= len(proc.stdout) <= BUDGET_CHARS
+        assert "is clipped" not in proc.stdout
+
+    @pytest.mark.parametrize("fmt", [(), ("--json",)])
+    def test_a_non_ascii_anchor_prints_whole_with_neighbours(self, db, fmt):
+        """JSON must not escape non-ASCII text: escapes cost six characters each."""
+        conn, path = db
+        bodies = _bodies("s0", 40, 20)
+        bodies[20] = "中" * 5000
+        _, _, ids = _session(conn, 0, bodies)
+        proc = _run(RECENT, path, "--around", f"m{ids[20]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert "中" * 5000 in proc.stdout and "is clipped" not in proc.stdout
+        assert len(re.findall(r"s0-\d{3}", proc.stdout)) == 39
+        assert len(proc.stdout) <= BUDGET_CHARS
 
     @pytest.mark.parametrize("flag,label,start", [("--from", "Later", 0), ("--until", "Earlier", -1)])
     def test_windows_chain_without_gap_or_overlap(self, db, flag, label, start):
@@ -446,3 +501,33 @@ class TestSearchPassages:
         found = search_sessions(memory_db, "unmatched", "fts5", 5, None, False, False,
                                 excerpts=True, vector=vector, after="2026-01-10")
         assert [s["excerpts"][0]["id"] for s in found] == [new_id]
+
+
+def test_default_budget_stays_inline_in_claude_code():
+    """Claude Code saves Bash output over 30,000 bytes to a file; leave room for multi-byte text."""
+    assert BUDGET_CHARS * 1.1 <= 30000
+
+
+@pytest.mark.parametrize("odd", ["\u4e2d\u6587", "\U0001f600", "\x81"])
+@pytest.mark.parametrize("script,args", [
+    (RECENT, ("--around",)), (RECENT, ("--json", "--around")), (SEARCH, ("--json", "--query", "caf")),
+])
+def test_text_the_console_cannot_encode_is_escaped_not_fatal(db, script, args, odd):
+    """A stdout in a legacy codepage (piped Python on Windows) must not crash recall,
+    and what it prints for --json must still parse back to the text."""
+    conn, path = db
+    body = f"caf {odd} question"
+    _, _, ids = _session(conn, 0, [body, "caf answer"])
+    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
+    conn.commit()
+    tail = (f"m{ids[0]}",) if args[-1] == "--around" else ()
+    proc = subprocess.run(
+        [sys.executable, str(script), "--db", str(path), "--all-projects", *args, *tail],
+        capture_output=True, cwd=script.parent, env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    out = proc.stdout.decode("cp1252")
+    if "--json" in args:
+        assert body in json.dumps(json.loads(out), ensure_ascii=False)
+    else:
+        assert "caf \\u" in out

@@ -10,6 +10,7 @@ Provides:
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 import sqlite3
@@ -139,6 +140,23 @@ def add_common_args(parser: argparse.ArgumentParser, default_limit: int = 5) -> 
                         help="Override CWD for project auto-detect (default: current working directory).")
     parser.add_argument("--version", action="version",
                         version=f"recall-conversations {PLUGIN_VERSION}")
+
+
+def safe_stdout() -> None:
+    """Escape what the console cannot encode instead of crashing on it.
+
+    Piped Python on Windows writes a legacy codepage unless PYTHONUTF8 is set.
+    The escapes are valid JSON, so --json output still parses.
+    """
+    if hasattr(sys.stdout, "reconfigure"):
+        codecs.register_error("json_escape", _json_escape)
+        sys.stdout.reconfigure(errors="json_escape")
+
+
+def _json_escape(err: UnicodeError) -> tuple[str, int]:
+    """\\uXXXX, with surrogate pairs above U+FFFF: JSON rejects the \\U and \\x of backslashreplace."""
+    raw = err.object[err.start:err.end].encode("utf-16-be", "surrogatepass")
+    return "".join(f"\\u{raw[i]:02x}{raw[i + 1]:02x}" for i in range(0, len(raw), 2)), err.end
 
 
 def resolve_format(args: argparse.Namespace) -> str:

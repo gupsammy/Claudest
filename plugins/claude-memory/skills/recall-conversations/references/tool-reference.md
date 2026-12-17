@@ -4,7 +4,7 @@
 
 ## Output budget
 
-Both scripts print at most about 8,000 tokens (`--budget N` changes the target; `--full`, or a budget of 0 or less, removes it). Size is the markdown rendering, chars / 4; JSON output is reduced the same way and reports `budget: {tokens, reduced}`. The budget is a target: with a small `--budget` and many sessions the one-line-per-session floor can pass it.
+Both scripts print at most about 6,500 tokens, sized to stay under the 30,000 bytes Claude Code shows inline from one Bash call (`--budget N` changes the target; `--full`, or a budget of 0 or less, removes it). Size is the markdown rendering, chars / 4; JSON output is reduced the same way and reports `budget: {tokens, reduced}`. The budget is a target: with a small `--budget` and many sessions the one-line-per-session floor can pass it.
 
 | Asked for | When too large | `reduced` |
 |---|---|---|
@@ -40,7 +40,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.p
 | `--after DATE`            | Sessions after this datetime (ISO)                                  |
 | `--verbose`, `-v`         | Include files_modified, commits, tool_counts                        |
 | `--summary`               | Emit per-session digests instead of transcripts. Reads message sizes and the first words of typed turns, not message bodies. |
-| `--budget N` / `--full`   | Output target in tokens (default 8000) / no budget. See Output budget.  |
+| `--budget N` / `--full`   | Output target in tokens (default 6500) / no budget. See Output budget.  |
 | `--around mID`, `--from mID`, `--until mID` | Window of one session around, from, or up to a message. Ignores scope, dates and `--limit`. Unknown id exits 1 (`message_not_found`), malformed exits 2. |
 | `--timeline`              | Compact index, one line per session: date, exchanges/tool calls, branch, project, uuid, title. No message bodies; ignores `--limit`, `--verbose`, `--summary`. No session cap: over the budget it prints the first window and the command for the next. JSON shape: `{"timeline": [...], "count", "more", "scope"}`. |
 | `--session ID[,ID]`       | Fetch sessions by uuid or 8+ char hex prefix (markdown output prints 8). Ignores project scope, `--before`/`--after`, and `--limit`; composes with `--verbose`, `--summary`, `--json`. A prefix matching nothing prints a warning to stderr. Cannot combine with `--timeline`. |
@@ -82,7 +82,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/search_convers
 | `--summary`               | Emit per-session digests (no outline) instead of passages. Reads message sizes, not bodies. |
 | `--excerpts`              | Passages without their neighbouring messages. Passages (default and here): up to 3 per session, ~48-token windows cut at 800 characters, hits in `**bold**`, conversation order, same index and stemming as the ranking. Cannot combine with `--summary`. JSON: each session carries `topic`, `zoom` and `excerpts: [{id, role, timestamp, text, before?, after?}]`; the envelope reports `total_excerpts`. |
 | `--before DATE`, `--after DATE` | Only sessions started before / after this datetime (ISO). Applies to keyword and semantic matches. |
-| `--budget N` / `--full`   | Output target in tokens (default 8000) / whole transcripts with no budget. |
+| `--budget N` / `--full`   | Output target in tokens (default 6500) / whole transcripts with no budget. |
 | `--lexical`               | Keyword ranking only, even with semantic search on                  |
 | `--format markdown\|json` | Output format (default: markdown)                                   |
 | `--json`                  | Alias for `--format json`                                           |

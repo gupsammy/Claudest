@@ -24,7 +24,7 @@ SQLite at `~/.claude-memory/conversations.db` with WAL mode and 5s busy_timeout.
 
 Shared utility package: `plugins/claude-memory/skills/recall-conversations/scripts/memory_lib/` (`db.py`, `content.py`, `parsing.py`, `formatting.py`, `summarizer.py`, `embeddings.py`, `cli_common.py`, `budget.py`). Hook scripts reach it via `sys.path.insert` at runtime.
 
-Recall output is budgeted (`budget.py`, 8,000 tokens by default, `--full` lifts it): `recent_chats.py` and `search_conversations.py` reduce larger output to digests, passages or a first window, and every reduced part prints a runnable command for the rest (`zoom()`). Any new output mode must stay under the budget and print its own way in. Messages are addressed as `m<messages.id>`; that holds only while rows are never deleted or renumbered.
+Recall output is budgeted (`budget.py`, 6,500 tokens by default, sized to stay under Claude Code's 30,000-byte inline limit for Bash output, `--full` lifts it): `recent_chats.py` and `search_conversations.py` reduce larger output to digests, passages or a first window, and every reduced part prints a runnable command for the rest (`zoom()`). Any new output mode must stay under the budget and print its own way in. Messages are addressed as `m<messages.id>`; that holds only while rows are never deleted or renumbered.
 
 Settings defaults in `memory_lib/db.py:DEFAULT_SETTINGS` (overridden by `~/.claude-memory/config.json`, written by `write_config.py`) — PyYAML removed intentionally (not stdlib). Do not introduce non-stdlib dependencies in plugin runtime code.
 

@@ -292,15 +292,18 @@ def test_timeline_pages_reach_undated_sessions_or_print_them_all(db, order):
         _session(conn, n, ["hi"])
     conn.execute("UPDATE branches SET started_at = NULL WHERE id > 100")
     conn.commit()
-    seen: list[str] = []
+    seen: set[str] = set()
     proc = _run(RECENT, path, "--timeline", "--sort-order", order)
     for _ in range(10):
-        seen.extend(re.findall(r"([0-9a-f]{8})-0000-4000", proc.stdout))
+        seen.update(re.findall(r"([0-9a-f]{8})-0000-4000", proc.stdout))
         nxt = _printed_commands(proc.stdout)
         if not nxt:
             break
+        # Every budgeted page fits; only the --full fallback may be larger.
+        assert len(proc.stdout) <= BUDGET_CHARS
         proc = _follow(nxt[0])
-    assert len(seen) == 700 and len(set(seen)) == 700
+    assert "--full" in proc.args
+    assert len(seen) == 700
 
 
 class TestSearchPassages:

@@ -1,7 +1,7 @@
 {
   "name": "claude-memory",
   "description": "Searchable conversation memory - auto-syncs sessions to SQLite with full-text search",
-  "version": "0.8.146",
+  "version": "0.8.147",
   "author": {
     "name": "Samarth Gupta"
   },

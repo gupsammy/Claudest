@@ -10,7 +10,7 @@ Both scripts print at most about 8,000 tokens (`--budget N` changes the target; 
 |---|---|---|
 | Transcripts (`recent_chats.py`, `--session`) | One digest per session, each with an equal share: size, stored summary (clipped, marked `[… clipped]`), outline of typed turns with message ids if room is left, zoom commands. With many sessions a digest is its topic line and one command. | `digest` |
 | `--summary` | Same digests, asked for directly | `null` |
-| `--timeline` | Titles dropped, then the first rows that fit plus the command for the next window (JSON: `more: {left, command}`) | — |
+| `--timeline` | Titles dropped, then the first rows that fit plus the command for the next window (JSON: `more: {left, command}`). If the cut falls among sessions with no start time, the command is the same timeline with `--full` | — |
 | Search passages | Neighbouring messages dropped (`no_context`), then one passage per session (`one_passage`), then the lowest-ranked sessions as one line each (`listed`; JSON `listed_sessions: [{uuid, started_at, topic, command}]`) | as named |
 
 Every reduced part prints a command that runs as pasted (absolute script path; `--db` repeated when one was given). Messages are addressed as `m<id>`, the database row id: it never changes, whatever a later sync adds to the session.
@@ -36,7 +36,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/skills/recall-conversations/scripts/recent_chats.p
 | `--project NAME`          | Filter by project name(s), comma-separated. Default: auto-detected. |
 | `--all-projects`          | Widen scope to all projects (overrides auto-detect)                 |
 | `--sort-order desc\|asc`  | Sort order (default: desc)                                          |
-| `--before DATE`           | Sessions before this datetime (ISO)                                 |
+| `--before DATE`           | Sessions before this datetime (ISO). Under `--timeline` a session with no start time counts as the earliest, so any `--before` includes it. |
 | `--after DATE`            | Sessions after this datetime (ISO)                                  |
 | `--verbose`, `-v`         | Include files_modified, commits, tool_counts                        |
 | `--summary`               | Emit per-session digests instead of transcripts. Reads message sizes and the first words of typed turns, not message bodies. |

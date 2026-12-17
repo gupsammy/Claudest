@@ -308,7 +308,8 @@ def format_timeline_markdown(rows: list[dict], more: dict | None = None) -> str:
     lines = [f"# Session Timeline ({len(rows)} sessions)\n"]
     lines.extend(_timeline_row(r) for r in rows)
     if more:
-        lines.append(f"\n{more['left']} more sessions: `{more['command']}`")
+        what = "Every session, these included" if "--full" in more["command"].split() else "Next"
+        lines.append(f"\n{more['left']} more sessions. {what}: `{more['command']}`")
     return "\n".join(lines)
 
 
@@ -320,14 +321,18 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace)
     for r in rows:
         r["title"] = ""
 
-    def next_window(last: str) -> str:
+    def next_window(last: str | None) -> str:
+        """The command for the rows past `last`; with no `last`, this same timeline in full."""
         parts = ["--timeline", "--sort-order", args.sort_order]
-        if args.sort_order == "desc":
-            parts += ["--before", shlex.quote(last)]
-            parts += ["--after", shlex.quote(args.after)] if args.after else []
-        else:
-            parts += ["--after", shlex.quote(last)]
-            parts += ["--before", shlex.quote(args.before)] if args.before else []
+        before, after = args.before, args.after
+        if last and args.sort_order == "desc":
+            before = last
+        elif last:
+            after = last
+        parts += ["--before", shlex.quote(before)] if before else []
+        parts += ["--after", shlex.quote(after)] if after else []
+        if not last:
+            parts.append("--full")
         if args.all_projects:
             parts.append("--all-projects")
         elif args.project:
@@ -352,12 +357,10 @@ def fit_timeline(rows: list[dict], budget: int | None, args: argparse.Namespace)
         tied -= 1
     if rows[tied - 1]["started_at"] != rows[keep]["started_at"]:
         keep = tied
-    # No timestamp to continue from (the cut falls among undated sessions):
-    # print every row rather than a command that cannot reach the rest.
-    if not rows[keep - 1]["started_at"]:
-        return None
     left = len(rows) - keep
     del rows[keep:]
+    # With no timestamp to continue from (the cut falls among undated sessions)
+    # the command is this same timeline in full.
     return {"left": left, "command": next_window(rows[-1]["started_at"])}
 
 

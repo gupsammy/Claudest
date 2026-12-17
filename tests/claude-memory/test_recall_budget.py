@@ -13,6 +13,7 @@ Coverage:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sqlite3
@@ -505,3 +506,21 @@ class TestSearchPassages:
 def test_default_budget_stays_inline_in_claude_code():
     """Claude Code saves Bash output over 30,000 bytes to a file; leave room for multi-byte text."""
     assert BUDGET_CHARS * 1.1 <= 30000
+
+
+@pytest.mark.parametrize("script,args", [
+    (RECENT, ("--around",)), (RECENT, ("--json", "--around")), (SEARCH, ("--json", "--query", "caf")),
+])
+def test_text_the_console_cannot_encode_is_escaped_not_fatal(db, script, args):
+    """A stdout in a legacy codepage (piped Python on Windows) must not crash recall."""
+    conn, path = db
+    _, _, ids = _session(conn, 0, ["caf \u4e2d\u6587 question", "caf answer"])
+    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
+    conn.commit()
+    tail = (f"m{ids[0]}",) if args[-1] == "--around" else ()
+    proc = subprocess.run(
+        [sys.executable, str(script), "--db", str(path), "--all-projects", *args, *tail],
+        capture_output=True, cwd=script.parent, env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert b"\\u4e2d\\u6587" in proc.stdout

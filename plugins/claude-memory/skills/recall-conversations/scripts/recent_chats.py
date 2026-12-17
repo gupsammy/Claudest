@@ -27,6 +27,7 @@ from memory_lib.cli_common import (
     open_db_or_exit,
     resolve_format,
     resolve_scope,
+    safe_stdout,
     validate_limit,
     volume_flags,
 )
@@ -442,6 +443,7 @@ def _window_page(
 
 
 def main():
+    safe_stdout()
     parser = argparse.ArgumentParser(
         description="Retrieve recent conversation sessions (defaults to current project).",
         formatter_class=argparse.RawDescriptionHelpFormatter,

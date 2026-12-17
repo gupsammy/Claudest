@@ -24,6 +24,7 @@ from memory_lib.cli_common import (
     open_db_or_exit,
     resolve_format,
     resolve_scope,
+    safe_stdout,
     validate_limit,
     volume_flags,
 )
@@ -407,6 +408,7 @@ def list_overflow(sessions: list[dict], budget: int, verbose: bool) -> list[dict
 
 
 def main():
+    safe_stdout()
     parser = argparse.ArgumentParser(
         description="Search conversation sessions by keyword (defaults to current project).",
         formatter_class=argparse.RawDescriptionHelpFormatter,

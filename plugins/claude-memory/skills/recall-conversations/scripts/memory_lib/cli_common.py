@@ -141,6 +141,16 @@ def add_common_args(parser: argparse.ArgumentParser, default_limit: int = 5) -> 
                         version=f"recall-conversations {PLUGIN_VERSION}")
 
 
+def safe_stdout() -> None:
+    """Escape what the console cannot encode instead of crashing on it.
+
+    Piped Python on Windows writes a legacy codepage unless PYTHONUTF8 is set.
+    The escapes are valid JSON, so --json output still parses.
+    """
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
+
 def resolve_format(args: argparse.Namespace) -> str:
     """Resolve --json alias to canonical format value."""
     return "json" if getattr(args, "json", False) else args.format

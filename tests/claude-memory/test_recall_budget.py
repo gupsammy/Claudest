@@ -211,6 +211,21 @@ class TestWindows:
         assert len(re.findall(r"s0-\d{3}", proc.stdout)) >= 10
         assert len(proc.stdout) >= BUDGET_CHARS * 0.8  # the shrink does not overshoot
 
+    @pytest.mark.parametrize("fmt,count,size,anchor", [
+        (("--json",), 128, 1, 0), (("--json",), 50, 15, 15000), ((), 1700, 1, 0),
+    ])
+    def test_a_page_just_over_the_budget_is_still_cut_to_fit(self, db, fmt, count, size, anchor):
+        """Bodies far below the budget, page just above it: small steps must not run out."""
+        conn, path = db
+        bodies = ["x" * size] * count
+        if anchor:
+            bodies[count // 2] = "y" * anchor
+        _, _, ids = _session(conn, 0, bodies)
+        proc = _run(RECENT, path, "--around", f"m{ids[count // 2]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert BUDGET_CHARS * 0.8 <= len(proc.stdout) <= BUDGET_CHARS
+        assert "is clipped" not in proc.stdout
+
     @pytest.mark.parametrize("flag,label,start", [("--from", "Later", 0), ("--until", "Earlier", -1)])
     def test_windows_chain_without_gap_or_overlap(self, db, flag, label, start):
         conn, path = db

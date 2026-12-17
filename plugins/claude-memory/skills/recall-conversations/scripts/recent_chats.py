@@ -394,15 +394,18 @@ def get_window(
     room = None if budget is None else max(budget - 250 - 3 * len(
         zoom("recent_chats.py", "--around", f"m{message_id}", "--budget", "9999999")), 1)
     per_message = 0
-    for _ in range(12):
+    while True:
         found = _window_page(conn, message_id, room, include_notifications, grow, per_message)
         if not found or budget is None:
             return found
-        over = len(render(*found)) + 1 - budget
-        if over <= 0 or per_message >= room:
+        page = len(render(*found)) + 1
+        if page <= budget or per_message >= room:
             return found
-        per_message += -(-over // len(found[0]["messages"]))
-    return found
+        shown = found[0]["messages"]
+        # What this page spends per message beyond bodies and the reserved room.
+        # Charging only the overflow moves in steps too small to drop a message.
+        measured = -(-(page - (budget - room) - sum(len(m["content"]) for m in shown)) // len(shown))
+        per_message = max(per_message + -(-(page - budget) // len(shown)), measured)
 
 
 def _window_page(

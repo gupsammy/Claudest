@@ -185,6 +185,16 @@ class TestWindows:
         assert got == ids[ids.index(got[0]):ids.index(got[-1]) + 1]  # contiguous
         assert len(got) >= 5
 
+    @pytest.mark.parametrize("fmt", [(), ("--json",)])
+    def test_a_window_of_many_short_messages_fits_the_budget(self, db, fmt):
+        """Per-message headers outweigh short bodies, so the page is what must fit."""
+        conn, path = db
+        _, _, ids = _session(conn, 0, _bodies("s0", 2000, 20))
+        proc = _run(RECENT, path, "--around", f"m{ids[1000]}", *fmt)
+        assert proc.returncode == 0, proc.stderr
+        assert len(proc.stdout) <= BUDGET_CHARS
+        assert len(re.findall(r"s0-\d{3}", proc.stdout)) >= 100  # still a real window
+
     @pytest.mark.parametrize("flag,label,start", [("--from", "Later", 0), ("--until", "Earlier", -1)])
     def test_windows_chain_without_gap_or_overlap(self, db, flag, label, start):
         conn, path = db
@@ -446,3 +456,8 @@ class TestSearchPassages:
         found = search_sessions(memory_db, "unmatched", "fts5", 5, None, False, False,
                                 excerpts=True, vector=vector, after="2026-01-10")
         assert [s["excerpts"][0]["id"] for s in found] == [new_id]
+
+
+def test_default_budget_stays_inline_in_claude_code():
+    """Claude Code saves Bash output over 30,000 bytes to a file; leave room for multi-byte text."""
+    assert BUDGET_CHARS * 1.1 <= 30000

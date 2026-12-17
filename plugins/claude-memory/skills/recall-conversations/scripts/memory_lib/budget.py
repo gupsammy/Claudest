@@ -21,7 +21,9 @@ from .content import transcript_sql
 from .db import DEFAULT_DB_PATH
 from .formatting import COMPACTION_POINTER, summary_topic
 
-DEFAULT_BUDGET_TOKENS = 8000
+# Claude Code saves Bash output over 30,000 bytes to a file and shows a 2 KB
+# preview. 6,500 tokens is 26,000 characters, which leaves room for multi-byte text.
+DEFAULT_BUDGET_TOKENS = 6500
 CHARS_PER_TOKEN = 4
 # Plain header, section headings and zoom labels of one digest; the commands are measured.
 DIGEST_OVERHEAD_CHARS = 350

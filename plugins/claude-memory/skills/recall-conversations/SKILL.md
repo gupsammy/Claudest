@@ -33,7 +33,7 @@ Three scripts read the memory database. Run each as `python3 ${CLAUDE_PLUGIN_ROO
 - `search_conversations.py` — keyword search. Terms are OR-joined and BM25-ranked, so each term widens the match and rare terms weigh more. Returns up to 3 matching passages per session, each with its message id (`m148212`) and the message before and after it. `--after`/`--before` window the session date. When JSON meta says `retrieval: hybrid`, meaning-based matches are fused in, so paraphrases are found too; `--lexical` forces keywords only.
 - `list_projects.py` — project names mapped to paths, session counts, and date spans. One name can cover many paths, and `--project NAME` merges all of them; when the user names a project, run `list_projects.py --match NAME` first.
 
-Every command prints at most about 8,000 tokens. Larger output comes back smaller (transcripts as per-session digests, a long timeline as its first window), and each reduced part prints the exact command that opens it. Run those commands as printed; to read around another hit, put its `m` id in the same `--around` command. `--full` lifts the budget: use it only for one session you must read whole, or inside a subagent.
+Every command prints at most about 6,500 tokens. Larger output comes back smaller (transcripts as per-session digests, a long timeline as its first window), and each reduced part prints the exact command that opens it. Run those commands as printed; to read around another hit, put its `m` id in the same `--around` command. `--full` lifts the budget: use it only for one session you must read whole, or inside a subagent.
 
 Full flag catalog and output contracts: `references/tool-reference.md`.
 
